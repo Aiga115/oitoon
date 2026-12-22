@@ -26,8 +26,8 @@ class Genre(models.Model):
 
 class StoryQuerySet(models.QuerySet):
     def public(self):
-        """Stories every reader may see: not hidden by an admin and not a draft."""
-        return self.filter(is_published=True).exclude(status="draft")
+        """Stories every reader may see: not hidden, not waiting for review and not a draft."""
+        return self.filter(is_published=True, in_review=False).exclude(status="draft")
 
 class Story(models.Model):
     DRAFT, COMING_OUT, DONE = "draft", "coming_out", "done"
@@ -40,6 +40,7 @@ class Story(models.Model):
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=DONE)
     genres = models.ManyToManyField(Genre, related_name="stories", blank=True)
     is_published = models.BooleanField(default=True)
+    in_review = models.BooleanField(default=False)  # held by a rule until an admin decides
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -58,6 +59,36 @@ class Rating(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["user", "story"], name="one_rating_per_user_story")
         ]
+
+class PolicyRule(models.Model):
+    """One rule written by an admin, kept as text (see docs/rule-language.md)."""
+    name = models.CharField(max_length=60, unique=True)
+    text = models.TextField()
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return self.name
+
+
+class PolicyDecision(models.Model):
+    """The log: why a story was held or hidden, and what an admin decided later."""
+    story = models.ForeignKey(Story, on_delete=models.CASCADE, related_name="decisions")
+    actions = models.JSONField()
+    winner = models.CharField(max_length=60)
+    matched = models.JSONField()
+    facts = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    outcome = models.CharField(max_length=10, blank=True)  # "approved" or "rejected"
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name="+")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
 
 @receiver(post_delete, sender=Story)
 def delete_cover_file(sender, instance, **kwargs):

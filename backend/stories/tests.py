@@ -1,7 +1,7 @@
 from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
-from .models import Genre, Rating, Story
+from .models import Genre, PolicyDecision, PolicyRule, Rating, Story
 import io
 import tempfile
 from unittest.mock import patch
@@ -412,3 +412,90 @@ class SeedCommandTests(TestCase):
         self.assertGreater(Rating.objects.count(), 0)
         call_command("seed_demo", **args)
         self.assertEqual(Story.objects.filter(author__username__startswith="demo_").count(), 10)
+
+LONG_FIRST = """RULE long_first_story PRIORITY 10 ON story.publish
+WHEN author.story_count == 0 AND story.words > 5
+THEN HOLD_FOR_REVIEW"""
+BANNED = """RULE too_short PRIORITY 20 ON story.publish WHEN story.words < 2 THEN HIDE"""
+
+
+class ModerationTests(BaseTest):
+    def setUp(self):
+        super().setUp()
+        PolicyRule.objects.create(name="long_first_story", text=LONG_FIRST)
+        PolicyRule.objects.create(name="too_short", text=BANNED)
+
+    def publish(self, content="<p>one two three</p><p>four five six</p>", **extra):
+        self.login_as(self.ben)
+        r = self.client.post("/api/stories/", {"title": "New", "content": content, **extra})
+        self.assertEqual(r.status_code, 201, r.data)
+        return Story.objects.get(pk=r.data["id"])
+
+    def public_ids(self):
+        self.client.force_authenticate(user=None)
+        return [s["id"] for s in self.client.get("/api/stories/").data]
+
+    def test_held_story_is_hidden_from_readers_and_logged(self):
+        story = self.publish()
+        self.assertTrue(story.in_review)
+        self.assertNotIn(story.id, self.public_ids())
+        self.assertEqual(self.client.get(f"/api/stories/{story.id}/").status_code, 404)
+        decision = story.decisions.get()
+        self.assertEqual((decision.winner, decision.facts["story.words"]), ("long_first_story", 6))
+
+    def test_ordinary_story_is_published(self):
+        story = self.publish("<p>short text</p>")
+        self.assertIn(story.id, self.public_ids())
+        self.assertFalse(PolicyDecision.objects.exists())
+
+    def test_hide_rule_hides(self):
+        self.assertFalse(self.publish("<p>one</p>").is_published)
+
+    def test_draft_is_checked_when_it_is_published(self):
+        story = self.publish(status="draft")
+        self.assertFalse(story.in_review)
+        self.login_as(self.ben)
+        self.client.put(f"/api/stories/{story.id}/", {"title": "New", "content": story.content, "status": "done"})
+        story.refresh_from_db()
+        self.assertTrue(story.in_review)
+
+    def test_editing_cannot_leave_review(self):
+        story = self.publish()
+        self.login_as(self.ben)
+        self.client.put(f"/api/stories/{story.id}/", {"title": "New", "content": "<p>ok now</p>"})
+        story.refresh_from_db()
+        self.assertTrue(story.in_review)
+
+    def test_edit_of_a_published_story_is_checked(self):
+        story = self.publish("<p>short text</p>")
+        self.login_as(self.ben)
+        self.client.put(f"/api/stories/{story.id}/", {"title": "New", "content": "<p>a b c d e f g</p>"})
+        story.refresh_from_db()
+        self.assertTrue(story.in_review)
+
+    def test_admin_approves_or_rejects(self):
+        for decision, outcome, visible in (("approve", "approved", True), ("reject", "rejected", False)):
+            story = self.publish()
+            self.login_as(self.admin)
+            r = self.client.post(f"/api/admin/stories/{story.id}/{decision}/")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(story.decisions.get().outcome, outcome)
+            self.assertEqual(story.id in self.public_ids(), visible)
+            story.delete()
+
+    def test_only_admin_can_approve(self):
+        story = self.publish()
+        self.login_as(self.ben)
+        self.assertEqual(self.client.post(f"/api/admin/stories/{story.id}/approve/").status_code, 403)
+
+    def test_broken_or_inactive_rule_does_not_block_publishing(self):
+        PolicyRule.objects.filter(name="long_first_story").update(is_active=False)
+        PolicyRule.objects.create(name="broken", text="RULE oops")
+        with self.assertLogs("stories.moderation", "ERROR"):
+            self.assertFalse(self.publish().in_review)
+
+    def test_load_rules_command(self):
+        PolicyRule.objects.all().delete()
+        call_command("load_rules", stdout=io.StringIO())
+        self.assertEqual(PolicyRule.objects.count(), 6)
+        self.assertTrue(all(r.text.startswith(f"RULE {r.name} ") for r in PolicyRule.objects.all()))

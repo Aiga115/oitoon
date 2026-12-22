@@ -16,6 +16,8 @@ urlpatterns = [
     path("admin/users/<int:pk>/", views.AdminUserDetailView.as_view()),
     path("admin/stories/", views.AdminStoryListView.as_view()),
     path("admin/stories/<int:pk>/", views.AdminStoryDetailView.as_view()),
+    path("admin/stories/<int:pk>/approve/", views.AdminStoryReviewView.as_view(approve=True)),
+    path("admin/stories/<int:pk>/reject/", views.AdminStoryReviewView.as_view(approve=False)),
     path("genres/", views.GenreListView.as_view()),
     path("recommendations/", views.RecommendationView.as_view()),
 ]

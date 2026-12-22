@@ -79,9 +79,9 @@ class StorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Story
         fields = ["id", "title", "content", "cover", "status", "status_label", "genres", "genre_names",
-                  "author_username", "is_published", "created_at", "updated_at", "excerpt",
+                  "author_username", "is_published", "in_review", "created_at", "updated_at", "excerpt",
                   "average_rating", "rating_count", "my_rating"]
-        read_only_fields = ["is_published", "created_at", "updated_at"]
+        read_only_fields = ["is_published", "in_review", "created_at", "updated_at"]
     
     def get_genre_names(self, obj):
         return [g.name for g in obj.genres.all()]
@@ -133,4 +133,4 @@ class AdminUserSerializer(serializers.ModelSerializer):
 class AdminStorySerializer(StorySerializer):
     """Same as StorySerializer, but an admin may change is_published."""
     class Meta(StorySerializer.Meta):
-        read_only_fields = ["created_at", "updated_at"]
+        read_only_fields = ["in_review", "created_at", "updated_at"]

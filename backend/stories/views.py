@@ -1,4 +1,5 @@
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.db.models import Avg, Count, F, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
@@ -7,7 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework.permissions import AllowAny, IsAdminUser
-from . import recommender
+from . import moderation, recommender
 
 from .permissions import IsAuthorOrReadOnly, IsNormalUser
 from .models import Genre, Rating, Story
@@ -63,8 +64,11 @@ class StoryListCreateView(generics.ListCreateAPIView):
             return stories.order_by("-num_ratings", F("avg_rating").desc(nulls_last=True), "-created_at")
         return stories.order_by("-created_at")
 
+    @transaction.atomic  # readers never see the story before the rules have run
     def perform_create(self, serializer):
-        serializer.save(author=self.request.user)
+        story = serializer.save(author=self.request.user)
+        if story.status != Story.DRAFT:
+            moderation.check_publication(story)
 
 
 class StoryDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -74,11 +78,24 @@ class StoryDetailView(generics.RetrieveUpdateDestroyAPIView):
     
     def get_queryset(self):
         stories = Story.objects.select_related("author").prefetch_related("genres")
-        public = Q(is_published=True) & ~Q(status="draft")
+        public = Q(is_published=True, in_review=False) & ~Q(status="draft")
         user = self.request.user
         if user.is_authenticated:
             return stories.filter(public | Q(author=user))   # authors also see their own drafts
         return stories.filter(public)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        before = what_rules_read(serializer.instance)
+        was_draft = serializer.instance.status == Story.DRAFT
+        story = serializer.save()
+        # Check again when a draft is published or the story itself changes.
+        if story.status != Story.DRAFT and (was_draft or what_rules_read(story) != before):
+            moderation.check_publication(story)
+
+
+def what_rules_read(story):
+    return story.title, story.content, sorted(genre.id for genre in story.genres.all())
 
 
 class AuthorProfileView(APIView):
@@ -150,12 +167,23 @@ class AdminStoryDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = AdminStorySerializer
     permission_classes = [IsAdminUser]
     
+class AdminStoryReviewView(APIView):
+    """POST approves or rejects a story that is waiting for review."""
+    permission_classes = [IsAdminUser]
+    approve = True
+
+    def post(self, request, pk):
+        story = get_object_or_404(Story, pk=pk, in_review=True)
+        moderation.review(story, request.user, self.approve)
+        return Response(AdminStorySerializer(story, context={"request": request}).data)
+
+
 class RecommendationView(APIView):
     permission_classes = [IsNormalUser]
 
     def get(self, request):
         mode, ids, ratings_given = recommender.recommend_for(request.user)
-        found = Story.objects.filter(id__in=ids).select_related("author").prefetch_related("genres")
+        found = Story.objects.public().filter(id__in=ids).select_related("author").prefetch_related("genres")
         by_id = {s.id: s for s in found}
         ordered = [by_id[i] for i in ids if i in by_id]
         data = StorySerializer(ordered, many=True, context={"request": request}).data

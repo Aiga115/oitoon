@@ -66,8 +66,13 @@ export default function StoryPage() {
           This story is a draft. Only you can see it. Edit it to publish.
         </p>
       )}
+      {story.in_review && story.status !== "draft" && (
+        <p className="error">
+          This story is waiting for review. Only you can see it until an admin approves it.
+        </p>
+      )}
       {!story.is_published && story.status !== "draft" && (
-        <p className="error">This story was hidden by an admin.</p>
+        <p className="error">This story is hidden. Other readers cannot see it.</p>
       )}
 
       <div className="detail">
