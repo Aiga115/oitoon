@@ -1,4 +1,4 @@
-"""Step 3: refuse rules that are well written but make no sense."""
+"""Refuse rules that are well written but make no sense."""
 from .errors import RuleError
 from .tree import Compare, Fact, Literal, Logic, Not
 from .vocabulary import ACTIONS, EVENTS, FACTS, NUMBER, NUMBER_LIST, TEXT, TEXT_LIST, YES_NO
