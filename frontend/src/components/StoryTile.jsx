@@ -13,7 +13,8 @@ export default function StoryTile({ story }) {
       <span className="meta">
         {story.status_label}
         {story.genre_names.length > 0 && " · " + story.genre_names.join(", ")}
-        {!story.is_published && " · hidden by admin"}
+        {story.in_review && " · waiting for review"}
+        {!story.is_published && " · hidden"}
       </span>
       <span className="meta">{ratingText(story)}</span>
       <p className="excerpt">{story.excerpt}</p>

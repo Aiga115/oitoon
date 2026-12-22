@@ -10,3 +10,12 @@ def load(text):
     rules = parse(text)
     check(rules)
     return rules
+
+
+def split(text):
+    """Cut a checked text into (name, text of one rule) pairs."""
+    rules = load(text)
+    lines = text.splitlines(keepends=True)
+    starts = [sum(map(len, lines[:r.line - 1])) + r.column - 1 for r in rules]
+    ends = starts[1:] + [len(text)]
+    return [(r.name, text[a:b].strip()) for r, a, b in zip(rules, starts, ends)]

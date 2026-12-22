@@ -9,6 +9,19 @@ WHEN author.story_count == 0 AND story.words > 5000
 THEN HOLD_FOR_REVIEW
 ```
 
+## In the website
+
+Rules are saved in the database (table `PolicyRule`). `python manage.py load_rules` saves the example rules,
+`python manage.py load_rules my.rules` saves your own file, and `python manage.py load_rules --clear` deletes all rules.
+
+The rules run when a story is published, and again when its title, text or genres change. Drafts are not checked.
+
+- `HOLD_FOR_REVIEW`: only the author and admins see the story, until an admin approves or rejects it.
+- `HIDE`: the story is hidden.
+- A rule never releases a story that is already held or hidden.
+
+Every time a rule is true, the decision and the facts are saved in the log (table `PolicyDecision`).
+
 ## Grammar
 
 ```
