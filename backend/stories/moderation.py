@@ -67,6 +67,15 @@ def ai_facts(title, content):
     return {"ai.toxicity": toxicity, "ai.status": status}
 
 
+def rule_uses_ai(name):
+    """Does the rule with this name read an AI fact? Used to explain a decision."""
+    row = PolicyRule.objects.filter(name=name).first()
+    try:
+        return bool(row) and uses(load(row.text), "ai.")
+    except RuleError:
+        return False
+
+
 def move(story, action, role, actor=None, note=""):
     """Change the state of a story and write it in its history."""
     before = story.state

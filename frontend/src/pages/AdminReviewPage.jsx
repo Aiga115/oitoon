@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import api, { errorText } from "../api";
+import { factRows, headline, ruleName } from "../moderation";
+
+const STEPS = { hold: "Held for review", hide: "Hidden", approve: "Approved", reject: "Rejected",
+  resubmit: "Sent back for review", restore: "Published again" };
+
+function historyLine(e) {
+  return `${STEPS[e.action] ?? e.action} ${e.actor ? `by ${e.actor}` : "automatically by the rules"}`;
+}
 
 export default function AdminReviewPage() {
   const [stories, setStories] = useState([]);
@@ -30,16 +38,20 @@ export default function AdminReviewPage() {
         <section className="review" key={s.id}>
           <h3><Link to={`/admin/stories/${s.id}`}>{s.title}</Link> by {s.author_username}</h3>
           {s.held_by && (
-            <p className="meta">
-              Held by rule {s.held_by.rule} ({Object.entries(s.held_by.facts)
-                .map(([name, value]) => `${name}: ${value === null ? "none" : [].concat(value).join(", ")}`)
-                .join("; ")})
-            </p>
+            <div className="why">
+              <strong>{headline({ ...s.held_by, byAi: s.held_by.by_ai })}</strong>
+              {s.held_by.by_ai && <div>Rule: {ruleName(s.held_by.rule)}</div>}
+              <dl>
+                {factRows(s.held_by.facts).map(([label, value]) => (
+                  <div key={label}><dt>{label}:</dt> <dd>{value}</dd></div>
+                ))}
+              </dl>
+            </div>
           )}
           <p className="excerpt">{s.excerpt}</p>
           <ul className="meta">
             {s.history.map((e) => (
-              <li key={e.id}>{e.action} by {e.actor ?? "the rules"}{e.note && `: ${e.note}`}</li>
+              <li key={e.id}>{historyLine(e)}{e.note && `: ${e.note}`}</li>
             ))}
           </ul>
           <input placeholder="Reason (needed to reject)" maxLength="500" value={notes[s.id] ?? ""}

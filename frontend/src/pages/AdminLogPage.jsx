@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import api, { errorText } from "../api";
 import { formatDate } from "../utils";
+import { ACTIONS, factRows, headline, ruleName } from "../moderation";
 
 export default function AdminLogPage() {
   const [entries, setEntries] = useState([]);
@@ -17,7 +18,7 @@ export default function AdminLogPage() {
       {error && <p className="error">{error}</p>}
       <table>
         <thead>
-          <tr><th>Date</th><th>Story</th><th>Author</th><th>Rule</th><th>Action</th><th>Facts at that moment</th><th>Review</th></tr>
+          <tr><th>Date</th><th>Story</th><th>Author</th><th>Why</th><th>Action</th><th>Facts at that moment</th><th>Review</th></tr>
         </thead>
         <tbody>
           {entries.map((e) => (
@@ -26,13 +27,14 @@ export default function AdminLogPage() {
               <td><Link to={`/admin/stories/${e.story}`}>{e.story_title}</Link></td>
               <td>{e.author_username}</td>
               <td>
-                {e.winner}
-                {e.matched.length > 1 && <div>Also true: {e.matched.filter((m) => m !== e.winner).join(", ")}</div>}
+                <strong>{headline({ rule: e.winner, facts: e.facts, actions: e.actions, byAi: e.by_ai })}</strong>
+                {e.by_ai && <div>Rule: {ruleName(e.winner)}</div>}
+                {e.matched.length > 1 && <div>Also true: {e.matched.filter((m) => m !== e.winner).map(ruleName).join(", ")}</div>}
               </td>
-              <td>{e.actions.join(", ")}</td>
+              <td>{e.actions.map((a) => ACTIONS[a] ?? a).join(", ")}</td>
               <td>
-                {Object.entries(e.facts).map(([name, value]) => (
-                  <div key={name}>{name}: {value === null ? "none" : [].concat(value).join(", ")}</div>
+                {factRows(e.facts).map(([label, value]) => (
+                  <div key={label}>{label}: {value}</div>
                 ))}
               </td>
               <td>{e.outcome ? `${e.outcome} by ${e.reviewed_by ?? "a deleted admin"}` : ""}</td>

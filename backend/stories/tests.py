@@ -627,6 +627,13 @@ class AiCheckTests(BaseTest):
         self.assertTrue(story.in_review)
         self.assertEqual(story.decisions.get().facts["ai.toxicity"], 0.95)
 
+    def test_admins_are_told_when_the_ai_flagged_a_story(self):
+        self.rule(self.TOXIC)
+        self.publish("<p>You are an idiot</p>")
+        self.login_as(self.admin)
+        self.assertTrue(self.client.get("/api/admin/reviews/").data[0]["held_by"]["by_ai"])
+        self.assertTrue(self.client.get("/api/admin/decisions/").data[0]["by_ai"])
+
     def test_a_kind_story_is_published(self):
         self.rule(self.TOXIC)
         self.assertFalse(self.publish("<p>A calm day</p>").in_review)

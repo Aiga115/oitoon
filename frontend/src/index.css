@@ -467,3 +467,6 @@ legend {
     --danger: #ffb4b4;
   }
 }
+.why { margin: 6px 0; }
+.why dl { margin: 4px 0; font-size: 0.9em; }
+.why dt, .why dd { display: inline; margin: 0; }
