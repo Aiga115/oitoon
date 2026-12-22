@@ -37,6 +37,19 @@ def evaluate(rules, event, facts):
     return Decision(actions, winner.name, [r.name for r in matched])
 
 
+def uses(rules, prefix):
+    """Does any rule read a fact that starts with prefix?"""
+    def inside(node):
+        if isinstance(node, Fact):
+            return node.name.startswith(prefix)
+        if isinstance(node, Not):
+            return inside(node.operand)
+        if isinstance(node, Logic):
+            return any(inside(part) for part in node.operands)
+        return not isinstance(node, Literal) and (inside(node.left) or inside(node.right))
+    return any(inside(rule.condition) for rule in rules)
+
+
 def value_of(node, facts):
     if isinstance(node, Literal):
         return node.value

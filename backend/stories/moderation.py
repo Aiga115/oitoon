@@ -4,12 +4,14 @@ import logging
 import re
 
 import nh3
+from django.conf import settings
 from django.db.models import Avg
 from django.utils import timezone
 
-from policy import RuleError, evaluate, load, workflow
+import ai
+from policy import RuleError, evaluate, load, uses, workflow
 
-from .models import ModerationEvent, PolicyDecision, PolicyRule, Rating, Story
+from .models import AiScore, ModerationEvent, PolicyDecision, PolicyRule, Rating, Story
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +44,29 @@ def active_rules():
     return rules
 
 
+class SavedScores:
+    """The cache of the AI check, kept in the database."""
+
+    def get(self, key):
+        return AiScore.objects.filter(key=key).values_list("score", flat=True).first()
+
+    def __setitem__(self, key, score):
+        AiScore.objects.get_or_create(key=key, defaults={"score": score})
+
+
+def ai_facts(title, content):
+    """Ask the AI about a text. Call it outside a transaction, because it can take seconds.
+
+    Returns {} when the check is off or no active rule needs it, so nothing is sent.
+    """
+    provider = ai.make_provider(settings.AI_PROVIDER, settings.GROQ_API_KEY, settings.AI_MODEL)
+    if provider is None or not uses(active_rules(), "ai."):
+        return {}
+    chunks = ai.split_text(f"<p>{html.escape(title)}</p>{content}")
+    toxicity, status = ai.score(chunks, provider, SavedScores())
+    return {"ai.toxicity": toxicity, "ai.status": status}
+
+
 def move(story, action, role, actor=None, note=""):
     """Change the state of a story and write it in its history."""
     before = story.state
@@ -55,9 +80,9 @@ def move(story, action, role, actor=None, note=""):
             reviewed_by=actor, reviewed_at=timezone.now())
 
 
-def check_publication(story):
+def check_publication(story, extra_facts=None):
     """Run the rules on a story that is being published. A rule can only make it stricter."""
-    facts = facts_for(story)
+    facts = {**facts_for(story), **(extra_facts or {})}
     decision = evaluate(active_rules(), "story.publish", facts)
     if not decision.winner:
         return

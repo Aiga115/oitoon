@@ -108,6 +108,13 @@ class PolicyDecision(models.Model):
         ordering = ["-created_at", "-id"]
 
 
+class AiScore(models.Model):
+    """A saved answer of the AI check, so the same text is never sent twice."""
+    key = models.CharField(max_length=64, unique=True)  # fingerprint of model + text
+    score = models.FloatField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class ModerationEvent(models.Model):
     """One change of state: who did it, when and why. An empty actor means the rules."""
     story = models.ForeignKey(Story, on_delete=models.CASCADE, related_name="events")

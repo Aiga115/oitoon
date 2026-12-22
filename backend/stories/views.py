@@ -69,11 +69,12 @@ class StoryListCreateView(generics.ListCreateAPIView):
             return stories.order_by("-num_ratings", F("avg_rating").desc(nulls_last=True), "-created_at")
         return stories.order_by("-created_at")
 
-    @transaction.atomic  # readers never see the story before the rules have run
     def perform_create(self, serializer):
-        story = serializer.save(author=self.request.user)
-        if story.status != Story.DRAFT:
-            moderation.check_publication(story)
+        ai_facts = ask_ai(serializer)
+        with transaction.atomic():  # readers never see the story before the rules have run
+            story = serializer.save(author=self.request.user)
+            if story.status != Story.DRAFT:
+                moderation.check_publication(story, ai_facts)
 
 
 class StoryDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -89,14 +90,24 @@ class StoryDetailView(generics.RetrieveUpdateDestroyAPIView):
             return stories.filter(public | Q(author=user))   # authors also see their own drafts
         return stories.filter(public)
 
-    @transaction.atomic
     def perform_update(self, serializer):
-        before = what_rules_read(serializer.instance)
-        was_draft = serializer.instance.status == Story.DRAFT
-        story = serializer.save()
-        # Check again when a draft is published or the story itself changes.
-        if story.status != Story.DRAFT and (was_draft or what_rules_read(story) != before):
-            moderation.check_publication(story)
+        ai_facts = ask_ai(serializer)
+        with transaction.atomic():
+            before = what_rules_read(serializer.instance)
+            was_draft = serializer.instance.status == Story.DRAFT
+            story = serializer.save()
+            # Check again when a draft is published or the story itself changes.
+            if story.status != Story.DRAFT and (was_draft or what_rules_read(story) != before):
+                moderation.check_publication(story, ai_facts)
+
+
+def ask_ai(serializer):
+    """The AI check for the text that is about to be saved. Drafts are never sent."""
+    def new(field, default=""):
+        return serializer.validated_data.get(field, getattr(serializer.instance, field, default))
+    if new("status", Story.DRAFT) == Story.DRAFT:
+        return {}
+    return moderation.ai_facts(new("title"), new("content"))
 
 
 def what_rules_read(story):

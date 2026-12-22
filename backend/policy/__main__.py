@@ -15,6 +15,7 @@ parser.add_argument("--genre", action="append", help="genre of the story (can be
 parser.add_argument("--old-stories", type=int, default=4, help="earlier public stories of the author")
 parser.add_argument("--account-days", type=int, default=100, help="age of the account in days")
 parser.add_argument("--rating", type=float, help="average rating of the author (leave out if none)")
+parser.add_argument("--toxicity", type=float, help="AI score from 0 to 1 (leave out if not checked)")
 args = parser.parse_args()
 
 try:
@@ -28,6 +29,7 @@ facts = {
     "author.story_count": args.old_stories,
     "author.account_age_days": args.account_days,
     "author.average_rating": args.rating,
+    "ai.toxicity": args.toxicity,
 }
 decision = evaluate(rules, "story.publish", facts)
 
