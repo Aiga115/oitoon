@@ -1,4 +1,4 @@
-"""Step 1: split the rule text into words (tokens)."""
+"""Split the rule text into words (tokens)."""
 import re
 from dataclasses import dataclass
 
