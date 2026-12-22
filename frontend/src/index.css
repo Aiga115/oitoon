@@ -332,6 +332,18 @@ td {
   white-space: pre-wrap;
 }
 
+.review {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.review .excerpt {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.review input {
+  width: min(360px, 100%);
+}
+
 /* ---------- Footer ---------- */
 .footer {
   border-top: 1px solid var(--line);

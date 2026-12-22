@@ -14,6 +14,7 @@ import AdminUserPage from "./pages/AdminUserPage";
 import AdminStoriesPage from "./pages/AdminStoriesPage";
 import AdminStoryEditPage from "./pages/AdminStoryEditPage";
 import AdminLogPage from "./pages/AdminLogPage";
+import AdminReviewPage from "./pages/AdminReviewPage";
 import AdminRulesPage from "./pages/AdminRulesPage";
 import MyStoriesPage from "./pages/MyStoriesPage";
 import Footer from "./components/Footer";
@@ -94,6 +95,14 @@ export default function App() {
             }
           />
 
+          <Route
+            path="/admin/reviews"
+            element={
+              <ProtectedRoute role="admin">
+                <AdminReviewPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/admin/rules"
             element={

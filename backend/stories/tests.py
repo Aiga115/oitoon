@@ -477,7 +477,7 @@ class ModerationTests(BaseTest):
         for decision, outcome, visible in (("approve", "approved", True), ("reject", "rejected", False)):
             story = self.publish()
             self.login_as(self.admin)
-            r = self.client.post(f"/api/admin/stories/{story.id}/{decision}/")
+            r = self.client.post(f"/api/admin/stories/{story.id}/{decision}/", {"note": "Because."})
             self.assertEqual(r.status_code, 200)
             self.assertEqual(story.decisions.get().outcome, outcome)
             self.assertEqual(story.id in self.public_ids(), visible)
@@ -543,3 +543,65 @@ class RulePageTests(BaseTest):
         for url in ("/api/admin/rules/", "/api/admin/rules/words/", "/api/admin/decisions/"):
             self.assertEqual(self.client.get(url).status_code, 403, url)
         self.assertEqual(self.add().status_code, 403)
+
+
+class ReviewProcessTests(BaseTest):
+    def setUp(self):
+        super().setUp()
+        PolicyRule.objects.create(name="long_first_story", text=LONG_FIRST)
+        self.login_as(self.ben)
+        r = self.client.post("/api/stories/", {"title": "New", "content": "<p>one two three four five six</p>"})
+        self.held = Story.objects.get(pk=r.data["id"])
+
+    def act(self, user, url, **data):
+        self.login_as(user)
+        r = self.client.post(url, data)
+        self.held.refresh_from_db()
+        return r
+
+    def admin_does(self, action, **data):
+        return self.act(self.admin, f"/api/admin/stories/{self.held.id}/{action}/", **data)
+
+    def resubmit(self, user, **data):
+        return self.act(user, f"/api/stories/{self.held.id}/resubmit/", **data)
+
+    def test_reject_needs_a_reason(self):
+        self.assertEqual(self.admin_does("reject", note="  ").status_code, 400)
+        self.assertEqual(self.held.state, "in_review")
+
+    def test_reject_resubmit_approve_and_history(self):
+        self.admin_does("reject", note="Too rough.")
+        self.assertEqual(self.held.state, "rejected")
+        self.login_as(self.ben)
+        self.assertEqual(self.client.get(f"/api/stories/{self.held.id}/").data["moderation_note"], "Too rough.")
+
+        self.assertEqual(self.resubmit(self.ben, note="Fixed.").status_code, 200)
+        self.login_as(self.admin)
+        entry = self.client.get("/api/admin/reviews/").data[0]
+        self.assertEqual((entry["moderation_note"], entry["held_by"]["rule"]), ("Fixed.", "long_first_story"))
+
+        self.admin_does("approve")
+        self.assertEqual(self.held.state, "public")
+        self.assertEqual([(e.action, e.to_state) for e in self.held.events.all()],
+                         [("hold", "in_review"), ("reject", "rejected"),
+                          ("resubmit", "in_review"), ("approve", "public")])
+
+    def test_only_the_author_resubmits_and_only_after_rejection(self):
+        self.assertEqual(self.resubmit(self.ben).status_code, 400)
+        self.admin_does("reject", note="No.")
+        self.assertEqual(self.resubmit(self.anna).status_code, 404)
+
+    def test_impossible_moves_are_refused(self):
+        self.admin_does("approve")
+        self.assertEqual(self.admin_does("approve").status_code, 400)
+        self.assertEqual(self.admin_does("reject", note="x").status_code, 400)
+
+    def test_admin_unpublish_and_publish_are_in_the_history(self):
+        self.login_as(self.admin)
+        for published in (False, True):
+            self.client.patch(f"/api/admin/stories/{self.held.id}/", {"is_published": published})
+        self.assertEqual([e.action for e in self.held.events.all()], ["hold", "hide", "restore"])
+
+    def test_queue_is_for_admins(self):
+        self.login_as(self.ben)
+        self.assertEqual(self.client.get("/api/admin/reviews/").status_code, 403)

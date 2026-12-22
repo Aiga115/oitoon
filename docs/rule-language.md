@@ -68,3 +68,22 @@ The language has no loops and we do not use `eval`, so a rule cannot run code or
 ## Not checked yet
 
 A misspelled genre name, such as `"Horor"`, is accepted. It can be checked when rules are connected to the database.
+
+## The review process
+
+The states and the allowed moves are in one place, `backend/policy/workflow.py`.
+
+| From | Move | To | Who |
+| --- | --- | --- | --- |
+| public | hold | in review | rules |
+| public | hide | hidden | rules, admin |
+| in review | approve | public | admin |
+| in review | reject (needs a reason) | rejected | admin |
+| in review | hide | hidden | rules, admin |
+| rejected | resubmit | in review | author |
+| rejected | restore | public | admin |
+| rejected | hide | hidden | rules |
+| hidden | restore | public | admin |
+
+Every move is saved with the person, the time and the note (table `ModerationEvent`).
+Admins decide on the **Review** page. The author of a rejected story sees the reason on the story page.

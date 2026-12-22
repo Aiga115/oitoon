@@ -7,9 +7,9 @@ import nh3
 from django.db.models import Avg
 from django.utils import timezone
 
-from policy import RuleError, evaluate, load
+from policy import RuleError, evaluate, load, workflow
 
-from .models import PolicyDecision, PolicyRule, Rating, Story
+from .models import ModerationEvent, PolicyDecision, PolicyRule, Rating, Story
 
 logger = logging.getLogger(__name__)
 
@@ -42,25 +42,27 @@ def active_rules():
     return rules
 
 
+def move(story, action, role, actor=None, note=""):
+    """Change the state of a story and write it in its history."""
+    before = story.state
+    story.state = workflow.apply(before, action, role, note)
+    story.save(update_fields=["is_published", "in_review", "rejected"])
+    ModerationEvent.objects.create(story=story, action=action, from_state=before,
+                                   to_state=story.state, actor=actor, note=note.strip()[:500])
+    if action in ("approve", "reject"):
+        story.decisions.filter(outcome="").update(
+            outcome="approved" if action == "approve" else "rejected",
+            reviewed_by=actor, reviewed_at=timezone.now())
+
+
 def check_publication(story):
     """Run the rules on a story that is being published. A rule can only make it stricter."""
     facts = facts_for(story)
     decision = evaluate(active_rules(), "story.publish", facts)
     if not decision.winner:
         return
-    if "HIDE" in decision.actions:
-        story.is_published = False
-    if "HOLD_FOR_REVIEW" in decision.actions:
-        story.in_review = True
-    story.save(update_fields=["is_published", "in_review"])
+    action = "hide" if "HIDE" in decision.actions else "hold"
+    if workflow.can(story.state, action, workflow.RULES):
+        move(story, action, workflow.RULES)
     PolicyDecision.objects.create(story=story, actions=decision.actions, winner=decision.winner,
                                   matched=decision.matched, facts=facts)
-
-
-def review(story, admin, approve):
-    """An admin ends the review: approve shows the story, reject hides it."""
-    story.in_review = False
-    story.is_published = approve
-    story.save(update_fields=["is_published", "in_review"])
-    story.decisions.filter(outcome="").update(
-        outcome="approved" if approve else "rejected", reviewed_by=admin, reviewed_at=timezone.now())

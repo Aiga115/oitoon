@@ -21,16 +21,6 @@ export default function AdminStoriesPage() {
     }
   }
 
-  async function review(s, decision) {
-    try {
-      const res = await api.post(`/admin/stories/${s.id}/${decision}/`);
-      setStories(stories.map((x) => (x.id === s.id ? res.data : x)));
-      setError("");
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
   async function remove(s) {
     if (!window.confirm(`Delete "${s.title}"?`)) return;
     try {
@@ -57,14 +47,11 @@ export default function AdminStoriesPage() {
               <td><Link to={`/admin/stories/${s.id}`}>{s.title}</Link></td>
               <td>{s.author_username}</td>
               <td>{formatDate(s.created_at)}</td>
-              <td>{s.in_review ? "In review" : s.is_published ? "Published" : "Unpublished"}</td>
+              <td>{{ public: "Published", in_review: "In review", rejected: "Rejected", hidden: "Unpublished" }[s.state]}</td>
               <td>{s.rating_count}</td>
               <td>
-                {s.in_review ? (
-                  <>
-                    <button onClick={() => review(s, "approve")}>Approve</button>{" "}
-                    <button onClick={() => review(s, "reject")}>Reject</button>{" "}
-                  </>
+                {s.state === "in_review" ? (
+                  <><Link to="/admin/reviews">Review</Link>{" "}</>
                 ) : (
                   <>
                     <button onClick={() => togglePublished(s)}>{s.is_published ? "Unpublish" : "Publish"}</button>{" "}
