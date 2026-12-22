@@ -1,0 +1,54 @@
+# The Oitoon rule language (version 1)
+
+An admin writes rules as text. Oitoon checks them when a story is published.
+The code is in `backend/policy/`, and `backend/policy/examples.rules` has correct examples.
+
+```
+RULE long_first_story PRIORITY 10 ON story.publish
+WHEN author.story_count == 0 AND story.words > 5000
+THEN HOLD_FOR_REVIEW
+```
+
+## Grammar
+
+```
+policy     := rule+
+rule       := "RULE" NAME "PRIORITY" INTEGER "ON" EVENT "WHEN" either "THEN" action ("," action)*
+either     := both ("OR" both)*
+both       := negation ("AND" negation)*
+negation   := "NOT" negation | comparison
+comparison := value (("==" | "!=" | "<" | "<=" | ">" | ">=" | "IN" | "CONTAINS") value)?
+value      := NUMBER | STRING | FACT | list | "(" either ")"
+list       := "[" (NUMBER | STRING) ("," NUMBER | "," STRING)* "]"
+action     := "HOLD_FOR_REVIEW" | "HIDE"
+```
+
+`NOT` is done first, then `AND`, then `OR`. A `#` starts a comment.
+
+## Words a rule may use
+
+| Fact | Type |
+| --- | --- |
+| `story.words` | number |
+| `story.genres` | list of texts |
+| `author.story_count` | number of earlier public stories |
+| `author.account_age_days` | number |
+| `author.average_rating` | number, missing while there are no ratings |
+
+The only event is `story.publish`.
+
+## Decisions
+
+1. If no rule is true, the story is published as usual.
+2. If several rules are true, the highest priority wins.
+3. With equal priority, the stricter action wins (`HIDE` is stricter than `HOLD_FOR_REVIEW`).
+4. A comparison with a missing fact is false. So `NOT author.average_rating < 2` is true for an author with no ratings.
+
+## Limits
+
+A rule text has at most 10,000 characters, and at most 20 brackets or `NOT`s inside each other.
+The language has no loops and we do not use `eval`, so a rule cannot run code or run forever.
+
+## Not checked yet
+
+A misspelled genre name, such as `"Horor"`, is accepted. It can be checked when rules are connected to the database.

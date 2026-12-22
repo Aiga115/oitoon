@@ -1,0 +1,25 @@
+# Example rules for Oitoon. All of them are correct.
+
+RULE long_first_story PRIORITY 10 ON story.publish
+WHEN author.story_count == 0 AND story.words > 5000
+THEN HOLD_FOR_REVIEW
+
+RULE new_account PRIORITY 8 ON story.publish
+WHEN author.account_age_days < 1
+THEN HOLD_FOR_REVIEW
+
+RULE empty_story PRIORITY 20 ON story.publish
+WHEN story.words < 20
+THEN HIDE
+
+RULE young_horror_writer PRIORITY 5 ON story.publish
+WHEN story.genres CONTAINS "Horror" AND author.account_age_days < 7
+THEN HOLD_FOR_REVIEW
+
+RULE low_rated_author PRIORITY 7 ON story.publish
+WHEN author.story_count >= 3 AND author.average_rating < 2.0
+THEN HOLD_FOR_REVIEW
+
+RULE very_long_and_unproven PRIORITY 6 ON story.publish
+WHEN story.words > 20000 AND NOT (author.story_count > 2 OR author.account_age_days > 30)
+THEN HOLD_FOR_REVIEW
