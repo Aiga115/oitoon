@@ -23,3 +23,8 @@ THEN HOLD_FOR_REVIEW
 RULE very_long_and_unproven PRIORITY 6 ON story.publish
 WHEN story.words > 20000 AND NOT (author.story_count > 2 OR author.account_age_days > 30)
 THEN HOLD_FOR_REVIEW
+
+RULE toxic_story PRIORITY 20
+ON story.publish
+WHEN ai.toxicity >= 0.85
+THEN HOLD_FOR_REVIEW

@@ -87,3 +87,38 @@ The states and the allowed moves are in one place, `backend/policy/workflow.py`.
 
 Every move is saved with the person, the time and the note (table `ModerationEvent`).
 Admins decide on the **Review** page. The author of a rejected story sees the reason on the story page.
+
+## The AI toxicity check
+
+A ready-made model rates a story from 0 (fine) to 1 (very toxic). Rules read two facts:
+
+- `ai.toxicity`: the score of the worst part of the story. It is missing if no part could be rated.
+- `ai.status`: `"ok"`, `"partial"` (only some parts rated) or `"unavailable"`.
+
+Our code around the model (`backend/ai/`):
+
+1. Nothing is sent for drafts, or when no active rule reads an `ai.` fact.
+2. The title and paragraphs are turned into plain text and cut into pieces of at most 2000 characters.
+3. Each score is saved (table `AiScore`), so the same text is never sent twice.
+4. A busy or slow service is tried 3 times. The whole check stops after 10 seconds.
+5. The highest score wins, so one bad paragraph cannot hide in a long story.
+6. If the service is down, publishing still works. A rule can react to it:
+
+```
+RULE ai_down PRIORITY 1 ON story.publish
+WHEN ai.status == "unavailable" AND author.story_count == 0
+THEN HOLD_FOR_REVIEW
+```
+
+### Settings (`backend/.env`, or the hosting settings)
+
+| Name | Meaning |
+|---|---|
+| `GROQ_API_KEY` | Key from https://console.groq.com/keys. With no key the check is off. |
+| `AI_PROVIDER` | `fake` tries the website without a key (it only looks for the words idiot, stupid, moron). `off` turns the check off. |
+| `AI_MODEL` | Default `openai/gpt-oss-20b`. |
+
+Check a key by hand, from `backend`: `python -m ai "You are an idiot"`.
+
+Limits: published text is sent to an outside company. The model can be wrong, so the example
+rule holds a story for a person to review instead of hiding it.

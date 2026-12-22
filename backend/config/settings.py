@@ -144,3 +144,8 @@ if os.getenv("AWS_STORAGE_BUCKET_NAME"):
 
 
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+
+# AI toxicity check (backend/ai/). With no key it is off, and publishing works as before.
+AI_PROVIDER = os.getenv("AI_PROVIDER", "")  # "groq", "fake" (no key needed), "off" or empty
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+AI_MODEL = os.getenv("AI_MODEL", "openai/gpt-oss-20b")

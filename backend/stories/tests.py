@@ -1,7 +1,8 @@
 from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
-from .models import Genre, PolicyDecision, PolicyRule, Rating, Story
+import ai
+from .models import AiScore, Genre, PolicyDecision, PolicyRule, Rating, Story
 import io
 import tempfile
 from unittest.mock import patch
@@ -497,7 +498,7 @@ class ModerationTests(BaseTest):
     def test_load_rules_command(self):
         PolicyRule.objects.all().delete()
         call_command("load_rules", stdout=io.StringIO())
-        self.assertEqual(PolicyRule.objects.count(), 6)
+        self.assertEqual(PolicyRule.objects.count(), 7)
         self.assertTrue(all(r.text.startswith(f"RULE {r.name} ") for r in PolicyRule.objects.all()))
 
 
@@ -605,3 +606,59 @@ class ReviewProcessTests(BaseTest):
     def test_queue_is_for_admins(self):
         self.login_as(self.ben)
         self.assertEqual(self.client.get("/api/admin/reviews/").status_code, 403)
+
+
+@override_settings(AI_PROVIDER="fake", GROQ_API_KEY="")
+class AiCheckTests(BaseTest):
+    TOXIC = "WHEN ai.toxicity >= 0.85 THEN HOLD_FOR_REVIEW"
+
+    def rule(self, text, name="toxic"):
+        PolicyRule.objects.create(name=name, text=f"RULE {name} PRIORITY 1 ON story.publish {text}")
+
+    def publish(self, content, status="done"):
+        self.login_as(self.anna)
+        r = self.client.post("/api/stories/", {"title": "New", "content": content, "status": status})
+        self.assertEqual(r.status_code, 201, r.data)
+        return Story.objects.get(pk=r.data["id"])
+
+    def test_a_toxic_story_is_held_and_the_score_is_logged(self):
+        self.rule(self.TOXIC)
+        story = self.publish("<p>You are an idiot</p>")
+        self.assertTrue(story.in_review)
+        self.assertEqual(story.decisions.get().facts["ai.toxicity"], 0.95)
+
+    def test_a_kind_story_is_published(self):
+        self.rule(self.TOXIC)
+        self.assertFalse(self.publish("<p>A calm day</p>").in_review)
+
+    def test_an_edit_is_checked_again(self):
+        self.rule(self.TOXIC)
+        story = self.publish("<p>A calm day</p>")
+        r = self.client.put(f"/api/stories/{story.pk}/",
+                            {"title": "New", "content": "<p>Stupid reader</p>", "status": "done"})
+        self.assertEqual(r.status_code, 200, r.data)
+        story.refresh_from_db()
+        self.assertTrue(story.in_review)
+
+    def test_drafts_are_not_sent(self):
+        self.rule(self.TOXIC)
+        self.publish("<p>You are an idiot</p>", status="draft")
+        self.assertFalse(AiScore.objects.exists())
+
+    def test_nothing_is_sent_when_no_rule_asks(self):
+        self.rule("WHEN story.words < 1 THEN HIDE")
+        self.publish("<p>You are an idiot</p>")
+        self.assertFalse(AiScore.objects.exists())
+
+    @override_settings(AI_PROVIDER="")
+    def test_without_a_key_publishing_works_as_before(self):
+        self.rule(self.TOXIC)
+        self.assertFalse(self.publish("<p>You are an idiot</p>").in_review)
+
+    def test_an_outage_never_blocks_publishing_but_a_rule_can_react(self):
+        self.rule(self.TOXIC)
+        with patch("ai.FakeProvider.rate", side_effect=ai.ProviderError("down")):
+            self.assertFalse(self.publish("<p>You are an idiot</p>").in_review)
+            self.rule('WHEN ai.status == "unavailable" THEN HOLD_FOR_REVIEW', name="ai_down")
+            self.assertTrue(self.publish("<p>Another</p>").in_review)
+

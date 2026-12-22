@@ -1,7 +1,7 @@
 """The Oitoon rule language. Plain Python: it does not use Django or the database."""
 from .checker import check
 from .errors import RuleError
-from .evaluator import Decision, evaluate
+from .evaluator import Decision, evaluate, uses
 from .parser import parse
 
 
