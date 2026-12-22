@@ -18,6 +18,11 @@ urlpatterns = [
     path("admin/stories/<int:pk>/", views.AdminStoryDetailView.as_view()),
     path("admin/stories/<int:pk>/approve/", views.AdminStoryReviewView.as_view(approve=True)),
     path("admin/stories/<int:pk>/reject/", views.AdminStoryReviewView.as_view(approve=False)),
+    path("admin/rules/", views.AdminRuleListView.as_view()),
+    path("admin/rules/<int:pk>/", views.AdminRuleDetailView.as_view()),
+    path("admin/rules/check/", views.AdminRuleCheckView.as_view()),
+    path("admin/rules/words/", views.AdminRuleWordsView.as_view()),
+    path("admin/decisions/", views.AdminDecisionListView.as_view()),
     path("genres/", views.GenreListView.as_view()),
     path("recommendations/", views.RecommendationView.as_view()),
 ]

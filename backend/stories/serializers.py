@@ -6,7 +6,9 @@ from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from .models import Genre, Story
+from policy import RuleError, split
+
+from .models import Genre, PolicyDecision, PolicyRule, Story
 
 # Only these tags/attributes survive. They match what the Quill toolbar can produce
 # (bold, italic, size). Quill sizes are span classes like "ql-size-large".
@@ -134,3 +136,41 @@ class AdminStorySerializer(StorySerializer):
     """Same as StorySerializer, but an admin may change is_published."""
     class Meta(StorySerializer.Meta):
         read_only_fields = ["in_review", "created_at", "updated_at"]
+
+class PolicyRuleSerializer(serializers.ModelSerializer):
+    """One rule. Its name is read from the text, which must be correct to be saved."""
+    text = serializers.CharField(trim_whitespace=False)  # keep line numbers as the admin sees them
+
+    class Meta:
+        model = PolicyRule
+        fields = ["id", "name", "text", "is_active"]
+        read_only_fields = ["name"]
+
+    def validate(self, attrs):
+        if "text" not in attrs:  # only switching the rule on or off
+            return attrs
+        try:
+            rules = split(attrs["text"])
+        except RuleError as error:
+            raise serializers.ValidationError({"text": str(error)})
+        if len(rules) != 1:
+            raise serializers.ValidationError({"text": "Write one rule at a time."})
+        name = rules[0][0]
+        if len(name) > 60:
+            raise serializers.ValidationError({"text": "The rule name is longer than 60 characters."})
+        others = PolicyRule.objects.exclude(pk=self.instance.pk if self.instance else None)
+        if others.filter(name=name).exists():
+            raise serializers.ValidationError({"text": f"There is already a rule called {name}."})
+        attrs["name"] = name
+        return attrs
+
+
+class PolicyDecisionSerializer(serializers.ModelSerializer):
+    story_title = serializers.CharField(source="story.title", read_only=True)
+    author_username = serializers.CharField(source="story.author.username", read_only=True)
+    reviewed_by = serializers.CharField(source="reviewed_by.username", read_only=True, default=None)
+
+    class Meta:
+        model = PolicyDecision
+        fields = ["id", "story", "story_title", "author_username", "actions", "winner", "matched",
+                  "facts", "created_at", "outcome", "reviewed_by"]

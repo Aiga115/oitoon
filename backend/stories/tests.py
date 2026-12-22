@@ -499,3 +499,47 @@ class ModerationTests(BaseTest):
         call_command("load_rules", stdout=io.StringIO())
         self.assertEqual(PolicyRule.objects.count(), 6)
         self.assertTrue(all(r.text.startswith(f"RULE {r.name} ") for r in PolicyRule.objects.all()))
+
+
+class RulePageTests(BaseTest):
+    def setUp(self):
+        super().setUp()
+        self.login_as(self.admin)
+
+    def add(self, text=LONG_FIRST):
+        return self.client.post("/api/admin/rules/", {"text": text}, format="json")
+
+    def test_admin_writes_switches_and_deletes_a_rule(self):
+        r = self.add()
+        self.assertEqual((r.status_code, r.data["name"], r.data["is_active"]), (201, "long_first_story", True))
+        url = f"/api/admin/rules/{r.data['id']}/"
+        self.assertFalse(self.client.patch(url, {"is_active": False}, format="json").data["is_active"])
+        changed = self.client.patch(url, {"text": LONG_FIRST.replace("> 5", "> 50")}, format="json")
+        self.assertEqual((changed.status_code, changed.data["is_active"]), (200, False))
+        self.assertEqual(self.client.delete(url).status_code, 204)
+
+    def test_wrong_rules_are_not_saved(self):
+        wrong = "\n\n" + LONG_FIRST.replace("story.words", "story.wrods")
+        self.assertIn("line 4", str(self.add(wrong).data["text"]))
+        self.assertEqual(self.add(LONG_FIRST + "\n" + BANNED).status_code, 400)
+        self.assertEqual(PolicyRule.objects.count(), 0)
+        self.add()
+        self.assertIn("already a rule", str(self.add().data["text"]))
+
+    def test_check_does_not_save(self):
+        r = self.client.post("/api/admin/rules/check/", {"text": BANNED}, format="json")
+        self.assertEqual((r.status_code, r.data["name"]), (200, "too_short"))
+        self.assertEqual(PolicyRule.objects.count(), 0)
+
+    def test_words_and_log(self):
+        self.assertIn("story.words", self.client.get("/api/admin/rules/words/").data["facts"])
+        PolicyDecision.objects.create(story=self.story, actions=["HIDE"], winner="too_short",
+                                      matched=["too_short"], facts={"story.words": 1})
+        entry = self.client.get("/api/admin/decisions/").data[0]
+        self.assertEqual((entry["story_title"], entry["reviewed_by"]), ("Anna story", None))
+
+    def test_normal_users_are_refused(self):
+        self.login_as(self.ben)
+        for url in ("/api/admin/rules/", "/api/admin/rules/words/", "/api/admin/decisions/"):
+            self.assertEqual(self.client.get(url).status_code, 403, url)
+        self.assertEqual(self.add().status_code, 403)

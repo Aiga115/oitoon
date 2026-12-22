@@ -13,6 +13,8 @@ import AdminUsersPage from "./pages/AdminUsersPage";
 import AdminUserPage from "./pages/AdminUserPage";
 import AdminStoriesPage from "./pages/AdminStoriesPage";
 import AdminStoryEditPage from "./pages/AdminStoryEditPage";
+import AdminLogPage from "./pages/AdminLogPage";
+import AdminRulesPage from "./pages/AdminRulesPage";
 import MyStoriesPage from "./pages/MyStoriesPage";
 import Footer from "./components/Footer";
 import RecommendedPage from "./pages/RecommendedPage";
@@ -88,6 +90,23 @@ export default function App() {
             element={
               <ProtectedRoute role="admin">
                 <AdminStoryEditPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/admin/rules"
+            element={
+              <ProtectedRoute role="admin">
+                <AdminRulesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/log"
+            element={
+              <ProtectedRoute role="admin">
+                <AdminLogPage />
               </ProtectedRoute>
             }
           />
