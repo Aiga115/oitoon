@@ -8,12 +8,14 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework.permissions import AllowAny, IsAdminUser
+from policy.vocabulary import ACTIONS, EVENTS, FACTS
+
 from . import moderation, recommender
 
 from .permissions import IsAuthorOrReadOnly, IsNormalUser
-from .models import Genre, Rating, Story
+from .models import Genre, PolicyDecision, PolicyRule, Rating, Story
 from .serializers import (AdminStorySerializer, AdminTokenSerializer, AdminUserSerializer,
-                          GenreSerializer, RatingSerializer, RegisterSerializer,
+                          GenreSerializer, PolicyDecisionSerializer, PolicyRuleSerializer, RatingSerializer, RegisterSerializer,
                           StorySerializer, UserTokenSerializer)
 
 class GenreListView(generics.ListAPIView):
@@ -176,6 +178,47 @@ class AdminStoryReviewView(APIView):
         story = get_object_or_404(Story, pk=pk, in_review=True)
         moderation.review(story, request.user, self.approve)
         return Response(AdminStorySerializer(story, context={"request": request}).data)
+
+
+class AdminRuleListView(generics.ListCreateAPIView):
+    queryset = PolicyRule.objects.all()
+    serializer_class = PolicyRuleSerializer
+    permission_classes = [IsAdminUser]
+
+
+class AdminRuleDetailView(generics.RetrieveUpdateDestroyAPIView):
+    queryset = PolicyRule.objects.all()
+    serializer_class = PolicyRuleSerializer
+    permission_classes = [IsAdminUser]
+
+
+class AdminRuleCheckView(APIView):
+    """POST checks a rule text without saving it. Send "id" when editing a saved rule."""
+    permission_classes = [IsAdminUser]
+
+    def post(self, request):
+        rule_id = str(request.data.get("id", ""))
+        saved = PolicyRule.objects.filter(pk=rule_id).first() if rule_id.isdigit() else None
+        serializer = PolicyRuleSerializer(saved, data={"text": request.data.get("text", "")})
+        serializer.is_valid(raise_exception=True)
+        return Response({"name": serializer.validated_data["name"]})
+
+
+class AdminRuleWordsView(APIView):
+    """The words a rule may use, so the page never has its own copy of the list."""
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        return Response({"events": sorted(EVENTS), "facts": FACTS, "actions": list(ACTIONS)})
+
+
+class AdminDecisionListView(generics.ListAPIView):
+    """The log, newest first."""
+    serializer_class = PolicyDecisionSerializer
+    permission_classes = [IsAdminUser]
+
+    def get_queryset(self):
+        return PolicyDecision.objects.select_related("story__author", "reviewed_by")[:100]
 
 
 class RecommendationView(APIView):

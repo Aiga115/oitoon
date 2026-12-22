@@ -22,6 +22,9 @@ The rules run when a story is published, and again when its title, text or genre
 
 Every time a rule is true, the decision and the facts are saved in the log (table `PolicyDecision`).
 
+An admin can also write, check, edit, delete and switch rules on or off on the **Rules** page, and read
+why stories were held or hidden on the **Rule log** page (the latest 100 entries).
+
 ## Grammar
 
 ```
