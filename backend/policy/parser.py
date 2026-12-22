@@ -1,4 +1,4 @@
-"""Step 2: build the syntax tree (a recursive-descent parser).
+"""Build the syntax tree (a recursive-descent parser).
 
 There is one method for each line of the grammar in docs/rule-language.md.
 """
