@@ -13,6 +13,8 @@ export default function StoryPage() {
   const navigate = useNavigate();
   const [story, setStory] = useState(null);
   const [error, setError] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [resubmitError, setResubmitError] = useState("");
 
   useEffect(() => {
     api
@@ -39,6 +41,16 @@ export default function StoryPage() {
       setError("");
     } catch (err) {
       setError(errorText(err));
+    }
+  }
+
+  async function resubmit() {
+    try {
+      const res = await api.post(`/stories/${id}/resubmit/`, { note: answer });
+      setStory(res.data);
+      setResubmitError("");
+    } catch (err) {
+      setResubmitError(errorText(err));
     }
   }
 
@@ -71,8 +83,19 @@ export default function StoryPage() {
           This story is waiting for review. Only you can see it until an admin approves it.
         </p>
       )}
-      {!story.is_published && story.status !== "draft" && (
+      {story.state === "hidden" && story.status !== "draft" && (
         <p className="error">This story is hidden. Other readers cannot see it.</p>
+      )}
+      {story.state === "rejected" && isOwner && (
+        <div>
+          <p className="error">
+            This story was rejected: {story.moderation_note} Edit it, then send it back.
+          </p>
+          <input placeholder="What did you change?" maxLength="500" value={answer}
+            onChange={(e) => setAnswer(e.target.value)} />{" "}
+          <button onClick={resubmit}>Send back for review</button>
+          {resubmitError && <p className="error">{resubmitError}</p>}
+        </div>
       )}
 
       <div className="detail">

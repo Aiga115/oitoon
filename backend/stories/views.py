@@ -3,11 +3,13 @@ from django.db import transaction
 from django.db.models import Avg, Count, F, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework.permissions import AllowAny, IsAdminUser
+from policy import workflow
 from policy.vocabulary import ACTIONS, EVENTS, FACTS
 
 from . import moderation, recommender
@@ -16,7 +18,8 @@ from .permissions import IsAuthorOrReadOnly, IsNormalUser
 from .models import Genre, PolicyDecision, PolicyRule, Rating, Story
 from .serializers import (AdminStorySerializer, AdminTokenSerializer, AdminUserSerializer,
                           GenreSerializer, PolicyDecisionSerializer, PolicyRuleSerializer, RatingSerializer, RegisterSerializer,
-                          StorySerializer, UserTokenSerializer)
+                          StorySerializer, UserTokenSerializer,
+                          ReviewSerializer)
 
 class GenreListView(generics.ListAPIView):
     queryset = Genre.objects.all()
@@ -168,16 +171,55 @@ class AdminStoryDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Story.objects.select_related("author")
     serializer_class = AdminStorySerializer
     permission_classes = [IsAdminUser]
-    
-class AdminStoryReviewView(APIView):
-    """POST approves or rejects a story that is waiting for review."""
-    permission_classes = [IsAdminUser]
-    approve = True
 
+    @transaction.atomic
+    def perform_update(self, serializer):
+        # Publish and Unpublish are moves of the state machine, so they are in the history.
+        publish = serializer.validated_data.pop("is_published", None)
+        story = serializer.save()
+        if publish is not None and publish != story.is_published:
+            moderation.move(story, "restore" if publish else "hide", workflow.ADMIN, self.request.user)
+    
+def move_or_400(story, action, role, request):
+    try:
+        moderation.move(story, action, role, request.user, str(request.data.get("note", "")))
+    except workflow.NotAllowed as error:
+        raise ValidationError({"detail": str(error)})
+
+
+class AdminStoryReviewView(APIView):
+    """POST approves or rejects a story that is waiting for review. Rejecting needs a "note"."""
+    permission_classes = [IsAdminUser]
+    action = "approve"
+
+    @transaction.atomic
     def post(self, request, pk):
-        story = get_object_or_404(Story, pk=pk, in_review=True)
-        moderation.review(story, request.user, self.approve)
+        story = get_object_or_404(Story.objects.select_for_update(), pk=pk)
+        move_or_400(story, self.action, workflow.ADMIN, request)
         return Response(AdminStorySerializer(story, context={"request": request}).data)
+
+
+class ResubmitView(APIView):
+    """POST: the author sends a rejected story back to review."""
+    permission_classes = [IsNormalUser]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        story = get_object_or_404(Story.objects.select_for_update(), pk=pk, author=request.user)
+        if story.status == Story.DRAFT:
+            raise ValidationError({"detail": "Publish the draft before you send it back."})
+        move_or_400(story, "resubmit", workflow.AUTHOR, request)
+        return Response(StorySerializer(story, context={"request": request}).data)
+
+
+class AdminReviewQueueView(generics.ListAPIView):
+    """Stories waiting for a decision, the oldest first."""
+    serializer_class = ReviewSerializer
+    permission_classes = [IsAdminUser]
+
+    def get_queryset(self):
+        waiting = Story.objects.filter(in_review=True, is_published=True).exclude(status=Story.DRAFT)
+        return waiting.select_related("author").order_by("updated_at")
 
 
 class AdminRuleListView(generics.ListCreateAPIView):

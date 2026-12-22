@@ -4,6 +4,8 @@ from django.db import models
 import os
 import uuid
 
+from policy import workflow
+
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 
@@ -41,6 +43,7 @@ class Story(models.Model):
     genres = models.ManyToManyField(Genre, related_name="stories", blank=True)
     is_published = models.BooleanField(default=True)
     in_review = models.BooleanField(default=False)  # held by a rule until an admin decides
+    rejected = models.BooleanField(default=False)  # the author may fix it and send it back
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -48,6 +51,21 @@ class Story(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+    @property
+    def state(self):
+        """Where the story is in the review process (see policy/workflow.py)."""
+        if self.rejected:
+            return workflow.REJECTED
+        if not self.is_published:
+            return workflow.HIDDEN
+        return workflow.IN_REVIEW if self.in_review else workflow.PUBLIC
+
+    @state.setter
+    def state(self, value):
+        self.rejected = value == workflow.REJECTED
+        self.in_review = value == workflow.IN_REVIEW
+        self.is_published = value in (workflow.PUBLIC, workflow.IN_REVIEW)
 
 
 class Rating(models.Model):
@@ -88,6 +106,21 @@ class PolicyDecision(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+
+
+class ModerationEvent(models.Model):
+    """One change of state: who did it, when and why. An empty actor means the rules."""
+    story = models.ForeignKey(Story, on_delete=models.CASCADE, related_name="events")
+    action = models.CharField(max_length=10)
+    from_state = models.CharField(max_length=10)
+    to_state = models.CharField(max_length=10)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                              on_delete=models.SET_NULL, related_name="+")
+    note = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
 
 
 @receiver(post_delete, sender=Story)

@@ -8,7 +8,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from policy import RuleError, split
 
-from .models import Genre, PolicyDecision, PolicyRule, Story
+from .models import Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
 
 # Only these tags/attributes survive. They match what the Quill toolbar can produce
 # (bold, italic, size). Quill sizes are span classes like "ql-size-large".
@@ -63,6 +63,8 @@ class StorySerializer(serializers.ModelSerializer):
     genres = serializers.SlugRelatedField(many=True, slug_field="slug", queryset=Genre.objects.all(), required=False)
     genre_names = serializers.SerializerMethodField()
     status_label = serializers.CharField(source="get_status_display", read_only=True)
+    state = serializers.CharField(read_only=True)
+    moderation_note = serializers.SerializerMethodField()
     
     def validate_cover(self, value):
         if value is None:                       # None means "remove the cover"
@@ -81,10 +83,19 @@ class StorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Story
         fields = ["id", "title", "content", "cover", "status", "status_label", "genres", "genre_names",
-                  "author_username", "is_published", "in_review", "created_at", "updated_at", "excerpt",
+                  "author_username", "is_published", "in_review", "state", "moderation_note", "created_at", "updated_at", "excerpt",
                   "average_rating", "rating_count", "my_rating"]
         read_only_fields = ["is_published", "in_review", "created_at", "updated_at"]
     
+    def get_moderation_note(self, obj):
+        """The admin's reason, or the author's answer. Only those two sides may read it."""
+        request = self.context.get("request")
+        user = request.user if request else None
+        if obj.state not in ("in_review", "rejected") or not user or not (user.is_staff or user == obj.author):
+            return ""
+        last = obj.events.last()
+        return last.note if last else ""
+
     def get_genre_names(self, obj):
         return [g.name for g in obj.genres.all()]
 
@@ -174,3 +185,24 @@ class PolicyDecisionSerializer(serializers.ModelSerializer):
         model = PolicyDecision
         fields = ["id", "story", "story_title", "author_username", "actions", "winner", "matched",
                   "facts", "created_at", "outcome", "reviewed_by"]
+
+
+class ModerationEventSerializer(serializers.ModelSerializer):
+    actor = serializers.CharField(source="actor.username", read_only=True, default=None)
+
+    class Meta:
+        model = ModerationEvent
+        fields = ["id", "action", "from_state", "to_state", "actor", "note", "created_at"]
+
+
+class ReviewSerializer(StorySerializer):
+    """A story waiting for review, with everything an admin needs to decide."""
+    history = ModerationEventSerializer(source="events", many=True, read_only=True)
+    held_by = serializers.SerializerMethodField()
+
+    class Meta(StorySerializer.Meta):
+        fields = StorySerializer.Meta.fields + ["history", "held_by"]
+
+    def get_held_by(self, obj):
+        decision = obj.decisions.first()  # newest first
+        return decision and {"rule": decision.winner, "facts": decision.facts}
