@@ -1,4 +1,4 @@
-"""Step 4: run checked rules on the facts of one story.
+"""Run checked rules on the facts of one story.
 
 The language has no loops, so walking the tree once always ends.
 """
