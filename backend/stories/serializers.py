@@ -9,6 +9,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from policy import RuleError, split
 
 from .models import Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
+from .moderation import rule_uses_ai
 
 # Only these tags/attributes survive. They match what the Quill toolbar can produce
 # (bold, italic, size). Quill sizes are span classes like "ql-size-large".
@@ -180,11 +181,15 @@ class PolicyDecisionSerializer(serializers.ModelSerializer):
     story_title = serializers.CharField(source="story.title", read_only=True)
     author_username = serializers.CharField(source="story.author.username", read_only=True)
     reviewed_by = serializers.CharField(source="reviewed_by.username", read_only=True, default=None)
+    by_ai = serializers.SerializerMethodField()
+
+    def get_by_ai(self, obj):
+        return rule_uses_ai(obj.winner)
 
     class Meta:
         model = PolicyDecision
         fields = ["id", "story", "story_title", "author_username", "actions", "winner", "matched",
-                  "facts", "created_at", "outcome", "reviewed_by"]
+                  "facts", "created_at", "outcome", "reviewed_by", "by_ai"]
 
 
 class ModerationEventSerializer(serializers.ModelSerializer):
@@ -205,4 +210,5 @@ class ReviewSerializer(StorySerializer):
 
     def get_held_by(self, obj):
         decision = obj.decisions.first()  # newest first
-        return decision and {"rule": decision.winner, "facts": decision.facts}
+        return decision and {"rule": decision.winner, "facts": decision.facts,
+                             "actions": decision.actions, "by_ai": rule_uses_ai(decision.winner)}
