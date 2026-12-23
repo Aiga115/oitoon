@@ -18,13 +18,13 @@ from . import config, jobs, moderation, notify, recommender
 from .dryrun import dry_run
 from .permissions import IsNormalUser
 from .rbac import PERMISSIONS, author_can, can, permissions_of, role_of, role_permissions
-from .models import RuleVersion, Setting, SettingChange, Role, UserRole, Profile, Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import Language, RuleVersion, Setting, SettingChange, Role, UserRole, Profile, Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
 from .serializers import (AdminStorySerializer, AdminTokenSerializer, AdminUserSerializer,
                           GenreSerializer, PolicyDecisionSerializer, PolicyRuleSerializer, RatingSerializer, RegisterSerializer,
                           StorySerializer, UserTokenSerializer,
                           ReviewSerializer, CommentSerializer, CommentReviewSerializer,
                           VoteSerializer, ProfileSerializer, RoleSerializer,
-                          AdminGenreSerializer, SettingChangeSerializer, RuleVersionSerializer)
+                          AdminGenreSerializer, LanguageSerializer, SettingChangeSerializer, RuleVersionSerializer)
 
 class GenreListView(generics.ListAPIView):
     queryset = Genre.objects.all()
@@ -57,13 +57,15 @@ class StoryListCreateView(generics.ListCreateAPIView):
             stories = Story.objects.filter(author=user) if user.is_authenticated else Story.objects.none()
         else:
             stories = Story.objects.public()
-        stories = stories.select_related("author").prefetch_related("genres")
+        stories = stories.select_related("author").prefetch_related("genres", "languages", "chapters")
 
         search = params.get("search", "").strip()
         if search:
             stories = stories.filter(Q(title__icontains=search) | Q(author__username__icontains=search))
         if params.get("genre"):
             stories = stories.filter(genres__slug=params["genre"])
+        if params.get("language", "").isdigit():
+            stories = stories.filter(languages=params["language"])
         if params.get("status") in ("draft", "coming_out", "done"):
             stories = stories.filter(status=params["status"])
 
@@ -672,6 +674,37 @@ def refuse_if_rules_name(genre):
     names = [r.name for r in PolicyRule.objects.all() if f'"{genre.name}"' in r.text]
     if names:
         raise ValidationError({"detail": f"These rules use this genre, change them first: {', '.join(names)}."})
+
+
+class LanguageListView(generics.ListAPIView):
+    queryset = Language.objects.all()
+    serializer_class = LanguageSerializer
+    permission_classes = [AllowAny]
+
+
+class AdminLanguageListView(generics.ListCreateAPIView):
+    queryset = Language.objects.all()
+    serializer_class = LanguageSerializer
+    permission_classes = [can("settings.manage")]
+
+    def perform_create(self, serializer):
+        record(self.request, "the language list", new=serializer.save().name)
+
+
+class AdminLanguageDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
+    queryset = Language.objects.all()
+    serializer_class = LanguageSerializer
+    permission_classes = [can("settings.manage")]
+
+    def perform_update(self, serializer):
+        old = serializer.instance.name
+        record(self.request, "a language name", old, serializer.save().name)
+
+    def perform_destroy(self, language):
+        if language.stories.exists():
+            raise ValidationError({"detail": "Stories use this language, so it cannot be deleted. You can rename it."})
+        record(self.request, "the language list", old=language.name)
+        language.delete()
 
 
 class AdminGenreListView(generics.ListCreateAPIView):

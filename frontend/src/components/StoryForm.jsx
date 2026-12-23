@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import ReactQuill from "react-quill-new";
 import "react-quill-new/dist/quill.snow.css";
 import useGenres from "../useGenres";
+import useLanguages from "../useLanguages";
 import useSettings from "../useSettings";
 
 const modules = {
@@ -15,10 +16,12 @@ const formats = ["size", "bold", "italic", "underline"];
 export default function StoryForm({
   heading,
   initialTitle = "",
-  initialContent = "",
+  initialChapters = [{ title: "", content: "" }],
   initialCover = null,
   initialStatus = null,
   initialGenres = [],
+  initialLanguages = [],
+  initialNextDate = "",
   showStatus = false,
   submitLabel = "Save",
   onSubmit,
@@ -28,7 +31,13 @@ export default function StoryForm({
   const genreList = useGenres();
   const maxMb = useSettings()["upload.max_image_mb"];
   const [title, setTitle] = useState(initialTitle);
-  const [content, setContent] = useState(initialContent);
+  // "key" keeps each text editor with its own chapter when one is removed.
+  const [chapters, setChapters] = useState(() => initialChapters.map((c, key) => ({ ...c, key })));
+  const nextKey = useRef(initialChapters.length);
+  const languageList = useLanguages();
+  const [languages, setLanguages] = useState(initialLanguages); // ids
+  const [nextDate, setNextDate] = useState(initialNextDate || "");
+  const [languageError, setLanguageError] = useState("");
   const [genres, setGenres] = useState(initialGenres); // slugs
   const [publishStatus, setPublishStatus] = useState(
     initialStatus === "coming_out" ? "coming_out" : "done",
@@ -71,12 +80,35 @@ export default function StoryForm({
     );
   }
 
+  const changeChapter = (key, change) =>
+    setChapters((all) => all.map((c) => (c.key === key ? { ...c, ...change } : c)));
+
+  const addChapter = () =>
+    setChapters((all) => [...all, { title: "", content: "", key: nextKey.current++ }]);
+
+  function removeChapter(key) {
+    if (window.confirm("Remove this chapter and its text?"))
+      setChapters((all) => all.filter((c) => c.key !== key));
+  }
+
+  function toggleLanguage(id) {
+    setLanguageError("");
+    setLanguages(languages.includes(id) ? languages.filter((l) => l !== id) : [...languages, id]);
+  }
+
   function handleSubmit(e) {
     e.preventDefault();
     // Two submit buttons: the one that was pressed tells us "publish" or "draft".
     const asDraft = e.nativeEvent.submitter?.value === "draft";
     const status = showStatus ? (asDraft ? "draft" : publishStatus) : undefined;
-    onSubmit(title, content, cover, removeCover, status, genres);
+    if (status !== "draft" && languageList.length > 0 && languages.length === 0) {
+      setLanguageError("Choose the language of your story before you publish it.");
+      return;
+    }
+    onSubmit({
+      title, cover, removeCover, status, genres, languages, chapters,
+      next_chapter_date: showStatus ? nextDate : undefined,
+    });
   }
 
   return (
@@ -106,6 +138,18 @@ export default function StoryForm({
         </div>
       </fieldset>
 
+      <fieldset>
+        <legend>Written in (choose one or more)</legend>
+        <div className="genre-options">
+          {languageList.map((l) => (
+            <label key={l.id}>
+              <input type="checkbox" checked={languages.includes(l.id)} onChange={() => toggleLanguage(l.id)} />{" "}
+              {l.name}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
       <label>
         Cover image (optional: JPEG, PNG or WEBP, up to {maxMb} MB)
         <input
@@ -125,14 +169,32 @@ export default function StoryForm({
         </>
       )}
 
-      <ReactQuill
-        theme="snow"
-        value={content}
-        onChange={setContent}
-        modules={modules}
-        formats={formats}
-      />
+      {chapters.map((chapter, i) => (
+        <div className="chapter-edit" key={chapter.key}>
+          {chapters.length > 1 && (
+            <div className="chapter-head">
+              <strong>Chapter {i + 1}</strong>
+              <input placeholder="Chapter title (optional)" maxLength="100" value={chapter.title}
+                onChange={(e) => changeChapter(chapter.key, { title: e.target.value })} />
+              <button type="button" className="secondary" onClick={() => removeChapter(chapter.key)}>
+                Remove
+              </button>
+            </div>
+          )}
+          <ReactQuill
+            theme="snow"
+            value={chapter.content}
+            onChange={(content) => changeChapter(chapter.key, { content })}
+            modules={modules}
+            formats={formats}
+          />
+        </div>
+      ))}
+      <button type="button" className="secondary" onClick={addChapter}>
+        Add chapter
+      </button>
       {extra}
+      {languageError && <p className="error">{languageError}</p>}
       {error && <p className="error">{error}</p>}
 
       {showStatus ? (
@@ -149,6 +211,12 @@ export default function StoryForm({
               </option>
             </select>
           </label>
+          {publishStatus === "coming_out" && (
+            <label>
+              Date of the next chapter (optional)
+              <input type="date" value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
+            </label>
+          )}
           <button type="submit" value="publish">
             {isPublic ? "Save changes" : "Publish"}
           </button>

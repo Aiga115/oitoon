@@ -2,6 +2,8 @@ import re
 import html
 import nh3
 from django.contrib.auth.models import User
+from django.utils import timezone
+from django.db import transaction
 from django.utils.text import slugify
 from django.db.models import Avg
 from rest_framework import serializers
@@ -10,7 +12,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from policy import RuleError, split
 
-from .models import RuleVersion, SettingChange, Role, Profile, Comment, CommentEvent, Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
+from .models import Chapter, Language, RuleVersion, SettingChange, Role, Profile, Comment, CommentEvent, Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
 from . import config
 from .moderation import rule_uses_ai
 from .rbac import LOCKED, PERMISSIONS, permissions_of, role_of, role_permissions, side
@@ -53,6 +55,31 @@ class GenreSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "slug"]
 
 
+def check_name(serializer, name, model):
+    """The same rules for the names of genres and languages."""
+    name = " ".join(name.split())
+    if not re.search(r"\w", name) or not re.fullmatch(r"[\w &'-]+", name):
+        raise serializers.ValidationError("Use letters, numbers, spaces, hyphens or &.")
+    others = model.objects.exclude(pk=serializer.instance.pk if serializer.instance else None)
+    if any(other.lower() == name.lower() for other in others.values_list("name", flat=True)):
+        raise serializers.ValidationError(f"This {model.__name__.lower()} already exists.")
+    return name
+
+
+class LanguageSerializer(serializers.ModelSerializer):
+    story_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Language
+        fields = ["id", "name", "story_count"]
+
+    def get_story_count(self, language):
+        return language.stories.count()
+
+    def validate_name(self, name):
+        return check_name(self, name, Language)
+
+
 class AdminGenreSerializer(serializers.ModelSerializer):
     story_count = serializers.SerializerMethodField()
 
@@ -65,16 +92,10 @@ class AdminGenreSerializer(serializers.ModelSerializer):
         return genre.stories.count()
 
     def validate_name(self, name):
-        name = " ".join(name.split())
-        if not slugify(name) or not re.fullmatch(r"[\w &'-]+", name):
-            raise serializers.ValidationError("Use letters, numbers, spaces, hyphens or &.")
-        others = Genre.objects.exclude(pk=self.instance.pk if self.instance else None)
-        if others.filter(name__iexact=name).exists():
-            raise serializers.ValidationError("This genre already exists.")
-        return name
+        return check_name(self, name, Genre)
 
     def create(self, validated_data):
-        slug = base = slugify(validated_data["name"])[:27]
+        slug = base = slugify(validated_data["name"])[:27] or "genre"
         number = 2
         while Genre.objects.filter(slug=slug).exists():
             slug, number = f"{base}-{number}", number + 1
@@ -133,6 +154,80 @@ class StorySerializer(serializers.ModelSerializer):
     moderation_note = serializers.SerializerMethodField()
     suggested_genres = serializers.SerializerMethodField()
     analysing = serializers.SerializerMethodField()
+    content = serializers.CharField(required=False)
+    chapters = serializers.JSONField(required=False, write_only=True)  # [{"title": ..., "content": ...}]
+    languages = serializers.PrimaryKeyRelatedField(many=True, queryset=Language.objects.all(), required=False)
+    language_names = serializers.SerializerMethodField()
+    chapter_count = serializers.SerializerMethodField()
+
+    def get_language_names(self, obj):
+        return [language.name for language in obj.languages.all()]
+
+    def get_chapter_count(self, obj):
+        return len(obj.chapters.all()) or 1
+
+    def validate_chapters(self, chapters):
+        limit = config.get("story.max_chapters")
+        if not isinstance(chapters, list) or not chapters:
+            raise serializers.ValidationError("A story needs at least one chapter.")
+        if len(chapters) > limit:
+            raise serializers.ValidationError(f"A story can have at most {limit} chapters.")
+        cleaned = []
+        for number, chapter in enumerate(chapters, 1):
+            if not isinstance(chapter, dict):
+                raise serializers.ValidationError("A chapter needs a title and a text.")
+            title = str(chapter.get("title") or "").strip()
+            if len(title) > 100:
+                raise serializers.ValidationError(f"The title of chapter {number} is longer than 100 characters.")
+            try:
+                content = self.validate_content(str(chapter.get("content") or ""))
+            except serializers.ValidationError:
+                raise serializers.ValidationError(f"Chapter {number} is empty.")
+            cleaned.append({"title": title, "content": content})
+        return cleaned
+
+    def validate_next_chapter_date(self, date):
+        old = self.instance.next_chapter_date if self.instance else None
+        if date and date != old and date < timezone.localdate():
+            raise serializers.ValidationError("The date of the next chapter cannot be in the past.")
+        return date
+
+    def validate(self, attrs):
+        chapters = attrs.get("chapters")
+        if chapters:  # the full text is what the chapters say, titles included
+            attrs["content"] = "".join(
+                (f"<p><strong>{html.escape(c['title'])}</strong></p>" if c["title"] else "") + c["content"]
+                for c in chapters)
+        elif not self.instance and "content" not in attrs:
+            raise serializers.ValidationError({"content": "This field is required."})
+        status = attrs.get("status", self.instance.status if self.instance else Story.DONE)
+        if status == Story.DONE:
+            attrs["next_chapter_date"] = None  # a finished story has no next chapter
+        return attrs
+
+    def save_chapters(self, story, chapters, content_changed):
+        """chapters: the new list. A plain "content" without chapters makes it one chapter again."""
+        if chapters is None and not content_changed:
+            return
+        story.chapters.all().delete()
+        Chapter.objects.bulk_create(Chapter(story=story, number=number, **chapter)
+                                    for number, chapter in enumerate(chapters or [], 1))
+        # forget what was loaded before, so the answer shows the new chapters
+        getattr(story, "_prefetched_objects_cache", {}).pop("chapters", None)
+
+    @transaction.atomic
+    def create(self, validated_data):
+        chapters = validated_data.pop("chapters", None)
+        story = super().create(validated_data)
+        self.save_chapters(story, chapters, False)
+        return story
+
+    def to_representation(self, story):
+        data = super().to_representation(story)
+        if self.parent is None:  # lists do not need every chapter
+            data["chapters"] = [{"title": c.title, "content": c.content} for c in story.chapters.all()] \
+                or [{"title": "", "content": story.content}]
+        return data
 
     def get_suggested_genres(self, obj):
         request = self.context.get("request")
@@ -150,14 +245,20 @@ class StorySerializer(serializers.ModelSerializer):
             return value
         return check_image(value, "cover image")
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         if "cover" in validated_data:           # replaced or removed: delete the old file first
             instance.cover.delete(save=False)
-        return super().update(instance, validated_data)
+        chapters = validated_data.pop("chapters", None)
+        changed = "content" in validated_data and validated_data["content"] != instance.content
+        story = super().update(instance, validated_data)
+        self.save_chapters(story, chapters, changed)
+        return story
 
     class Meta:
         model = Story
         fields = ["id", "title", "content", "cover", "status", "status_label", "genres", "genre_names",
+                  "languages", "language_names", "chapters", "chapter_count", "next_chapter_date",
                   "author_username", "is_published", "in_review", "state", "checking", "analysing", "suggested_genres", "moderation_note", "created_at", "updated_at", "excerpt",
                   "average_rating", "rating_count", "my_rating"]
         read_only_fields = ["is_published", "in_review", "checking", "created_at", "updated_at"]
@@ -182,7 +283,9 @@ class StorySerializer(serializers.ModelSerializer):
         return clean
 
     def get_excerpt(self, obj):
-        return html.unescape(nh3.clean(obj.content, tags=set()))[:150]
+        chapters = obj.chapters.all()  # the first chapter's text, without its title
+        text = chapters[0].content if chapters else obj.content
+        return html.unescape(nh3.clean(text, tags=set()))[:150]
 
     def get_average_rating(self, obj):
         avg = obj.ratings.aggregate(avg=Avg("value"))["avg"]
