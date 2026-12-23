@@ -29,7 +29,7 @@ class Genre(models.Model):
 class StoryQuerySet(models.QuerySet):
     def public(self):
         """Stories every reader may see: not hidden, not waiting for review and not a draft."""
-        return self.filter(is_published=True, in_review=False).exclude(status="draft")
+        return self.filter(is_published=True, in_review=False, checking=False).exclude(status="draft")
 
 class Story(models.Model):
     DRAFT, COMING_OUT, DONE = "draft", "coming_out", "done"
@@ -45,6 +45,8 @@ class Story(models.Model):
     in_review = models.BooleanField(default=False)  # held by a rule until an admin decides
     rejected = models.BooleanField(default=False)  # the author may fix it and send it back
     announced = models.BooleanField(default=False)  # followers are told about a story only once
+    checking = models.BooleanField(default=False)  # hidden from readers until the AI check is done
+    suggested_genres = models.JSONField(default=list, blank=True)  # names the author has not answered
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -226,6 +228,16 @@ class UserRole(models.Model):
     role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name="assigned")
 
 
+class AiJob(models.Model):
+    """An AI check waiting to be done, or done. See stories/jobs.py."""
+    story = models.ForeignKey("Story", null=True, blank=True, on_delete=models.CASCADE, related_name="jobs")
+    comment = models.ForeignKey("Comment", null=True, blank=True, on_delete=models.CASCADE, related_name="jobs")
+    status = models.CharField(max_length=8, default="pending")  # pending, running, done, failed
+    tries = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 class Setting(models.Model):
     """A value an administrator changed. See stories/config.py."""
     key = models.CharField(max_length=40, unique=True)
@@ -247,7 +259,7 @@ class SettingChange(models.Model):
 class AiScore(models.Model):
     """A saved answer of the AI check, so the same text is never sent twice."""
     key = models.CharField(max_length=64, unique=True)  # fingerprint of model + text
-    score = models.FloatField()
+    result = models.JSONField(default=dict)  # {"toxicity": n, "spam": n, "genres": {name: n}}
     created_at = models.DateTimeField(auto_now_add=True)
 
 

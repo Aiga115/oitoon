@@ -36,3 +36,8 @@ THEN HOLD_FOR_REVIEW
 RULE reported_comment PRIORITY 5 ON report.create
 WHEN reports.count >= 3
 THEN HOLD_FOR_REVIEW
+
+# Advertising and scams are checked by a person.
+RULE spam_story PRIORITY 80 ON story.publish
+WHEN ai.spam >= 0.85
+THEN HOLD_FOR_REVIEW

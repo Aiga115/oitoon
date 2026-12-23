@@ -11,7 +11,7 @@ from django.utils import timezone
 import ai
 from policy import RuleError, evaluate, load, uses, workflow
 
-from . import notify
+from . import config, notify
 
 from .models import (AiScore, CommentEvent, CommentReport, ModerationEvent, PolicyDecision,
                      PolicyRule, Rating, Story)
@@ -75,24 +75,42 @@ class SavedScores:
     """The cache of the AI check, kept in the database."""
 
     def get(self, key):
-        return AiScore.objects.filter(key=key).values_list("score", flat=True).first()
+        return AiScore.objects.filter(key=key).values_list("result", flat=True).first() or None
 
-    def __setitem__(self, key, score):
-        AiScore.objects.get_or_create(key=key, defaults={"score": score})
+    def __setitem__(self, key, result):
+        AiScore.objects.update_or_create(key=key, defaults={"result": result})
 
 
-def ai_facts(title, content, events=("story.publish",)):
-    """Ask the AI about a text. Call it outside a transaction, because it can take seconds.
+def ai_provider():
+    """The AI service, or None when the check is off."""
+    return ai.make_provider(settings.AI_PROVIDER, settings.GROQ_API_KEY, settings.AI_MODEL)
 
-    Returns {} when the check is off or no active rule needs it, so nothing is sent.
+
+def rules_need_ai(events):
+    return uses([rule for rule in active_rules() if rule.event in events], "ai.")
+
+
+def analyse(title, content, provider, genres=(), budget=10):
+    """Ask the AI about a text. Returns (facts for the rules, {genre name: score}).
+
+    Call it outside a transaction, because it can take seconds.
     """
-    provider = ai.make_provider(settings.AI_PROVIDER, settings.GROQ_API_KEY, settings.AI_MODEL)
-    rules = [rule for rule in active_rules() if rule.event in events]
-    if provider is None or not uses(rules, "ai."):
-        return {}
     chunks = ai.split_text(f"<p>{html.escape(title)}</p>{content}")
-    toxicity, status = ai.score(chunks, provider, SavedScores())
-    return {"ai.toxicity": toxicity, "ai.status": status}
+    scores, status = ai.score(chunks, provider, SavedScores(), genres=genres, budget=budget)
+    scores = scores or {"toxicity": None, "spam": None, "genres": {}}
+    needed = config.get("ai.genre_min_percent") / 100
+    facts = {"ai.toxicity": scores["toxicity"], "ai.spam": scores["spam"], "ai.status": status}
+    if genres:
+        facts["ai.genres"] = [name for name, value in scores["genres"].items() if value >= needed]
+    return facts, scores["genres"]
+
+
+def ai_facts(title, content, events):
+    """The AI facts when the check is on and an active rule needs them, else {} and nothing is sent."""
+    provider = ai_provider()
+    if provider is None or not rules_need_ai(events):
+        return {}
+    return analyse(title, content, provider)[0]
 
 
 def rule_uses_ai(name):

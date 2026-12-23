@@ -149,3 +149,5 @@ and story count are as they were when the text was posted; the average rating is
 
 Every saved change of a rule's text is kept as a version with who and when. To go back, put an old
 version in the box and save it. Deleting a rule deletes its history.
+
+The AI also gives `ai.spam` and, for stories, `ai.genres`. See `docs/ai-checks.md`.

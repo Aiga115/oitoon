@@ -12,7 +12,7 @@ MESSAGES = {
 
 def followers_of_new_story(story):
     """Tell the followers, the first time the story is public, however it got there."""
-    if not Story.objects.public().filter(pk=story.pk).exists():
+    if not Story.objects.public().filter(pk=story.pk).exists():  # also while it is being checked
         return
     # Only one request can flip the flag, so nobody is told twice.
     if not Story.objects.filter(pk=story.pk, announced=False).update(announced=True):

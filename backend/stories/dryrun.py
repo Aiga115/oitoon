@@ -5,13 +5,11 @@ Nothing is sent to the AI service: only scores it has already given are used.
 """
 import html
 
-from django.conf import settings
-
 import ai
 from policy import evaluate, uses
 
-from .models import Comment, Story
-from .moderation import SavedScores, active_rules, comment_facts, facts_for
+from .models import Comment, Genre, Story
+from .moderation import active_rules, ai_provider, analyse, comment_facts, facts_for
 
 NEWEST = 500  # how many are tried
 SHOWN = 20    # how many matches are listed
@@ -23,17 +21,16 @@ class NoCalls:
     def __init__(self, name):
         self.name = name
 
-    def rate(self, text, timeout):
+    def rate(self, text, timeout, genres=()):
         raise ai.ProviderError("a test run does not call the service")
 
 
-def saved_ai_facts(title, content):
-    provider = ai.make_provider(settings.AI_PROVIDER, settings.GROQ_API_KEY, settings.AI_MODEL)
+def saved_ai_facts(event, title, content):
+    provider = ai_provider()
     if provider is None:
         return {}
-    chunks = ai.split_text(f"<p>{html.escape(title)}</p>{content}")
-    toxicity, status = ai.score(chunks, NoCalls(provider.name), SavedScores())
-    return {"ai.toxicity": toxicity, "ai.status": status}
+    genres = list(Genre.objects.values_list("name", flat=True)) if event == "story.publish" else []
+    return analyse(title, content, NoCalls(provider.name), genres)[0]
 
 
 def items(event):
@@ -64,7 +61,7 @@ def dry_run(rule, replaces=None):
     for facts, text, shown in items(rule.event):
         checked += 1
         if needs_ai:
-            facts.update(saved_ai_facts(*text))
+            facts.update(saved_ai_facts(rule.event, *text))
             not_rated += facts.get("ai.status") != "ok"
         if not evaluate([rule], rule.event, facts).winner:
             continue
