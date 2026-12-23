@@ -27,7 +27,7 @@ export default function RecommendedPage() {
         title="Recommended"
         subtitle={
           personal
-            ? "Picked for you from the ratings of similar stories"
+            ? "Picked for you from ratings and from the words of stories you liked"
             : "Top-rated stories"
         }
       />
