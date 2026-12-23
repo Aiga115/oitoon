@@ -8,11 +8,11 @@ export default function WritePage() {
   const navigate = useNavigate();
   const [error, setError] = useState("");
 
-  async function handleSave(title, content, cover, removeCover, status, genres) {
+  async function handleSave(values) {
     setError("");
     try {
-      const res = await api.post("/stories/", storyFormData(title, content, cover, false, { status, genres }));
-      navigate(status === "draft" ? "/my-stories" : `/stories/${res.data.id}`);
+      const res = await api.post("/stories/", storyFormData(values));
+      navigate(values.status === "draft" ? "/my-stories" : `/stories/${res.data.id}`);
     } catch (err) {
       setError(errorText(err));
     }

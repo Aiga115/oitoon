@@ -478,6 +478,14 @@ legend {
 .why { margin: 6px 0; }
 .why dl { margin: 4px 0; font-size: 0.9em; }
 .why dt, .why dd { display: inline; margin: 0; }
+.chapter-edit { display: flex; flex-direction: column; gap: 8px; }
+.chapter-head, .chapter-nav { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.chapter-head input { flex: 1 1 200px; }
+.chapter-nav { justify-content: space-between; margin: 12px 0; }
+.chapter-nav select { flex: 1 1 200px; min-width: 0; }
+.reading-progress { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px;
+  padding: 8px 0; background: var(--bg, #fcfcf8); }
+.reading-progress progress { flex: 1; height: 8px; }
 .comments { margin-top: 32px; }
 .comment { border-top: 1px solid var(--line); padding: 10px 0; }
 .comment.reply { margin-left: 32px; border-left: 2px solid var(--line); padding-left: 12px; }

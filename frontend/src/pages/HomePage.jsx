@@ -3,12 +3,15 @@ import api from "../api";
 import Hero from "../components/Hero";
 import StoryTile from "../components/StoryTile";
 import useGenres from "../useGenres";
+import useLanguages from "../useLanguages";
 
 export default function HomePage() {
   const genres = useGenres();
   const [search, setSearch] = useState(""); // what is typed
   const [applied, setApplied] = useState(""); // what was submitted
   const [genre, setGenre] = useState("");
+  const languages = useLanguages();
+  const [language, setLanguage] = useState("");
   const [status, setStatus] = useState("");
   const [sort, setSort] = useState("newest");
   const [stories, setStories] = useState(null); // null = still loading
@@ -18,21 +21,23 @@ export default function HomePage() {
     if (applied) params.search = applied;
     if (genre) params.genre = genre;
     if (status) params.status = status;
+    if (language) params.language = language;
     api
       .get("/stories/", { params })
       .then((res) => setStories(res.data))
       .catch(() => setStories([]));
-  }, [applied, genre, status, sort]);
+  }, [applied, genre, language, status, sort]);
 
   function clearFilters() {
     setSearch("");
     setApplied("");
     setGenre("");
+    setLanguage("");
     setStatus("");
     setSort("newest");
   }
 
-  const filtering = applied || genre || status;
+  const filtering = applied || genre || language || status;
 
   return (
     <div>
@@ -61,6 +66,12 @@ export default function HomePage() {
             <option key={g.slug} value={g.slug}>
               {g.name}
             </option>
+          ))}
+        </select>
+        <select value={language} onChange={(e) => setLanguage(e.target.value)} aria-label="Language">
+          <option value="">All languages</option>
+          {languages.map((l) => (
+            <option key={l.id} value={l.id}>{l.name}</option>
           ))}
         </select>
         <select

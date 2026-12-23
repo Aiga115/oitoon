@@ -26,6 +26,17 @@ class Genre(models.Model):
         return self.name
 
 
+class Language(models.Model):
+    """A language a story can be written in. Administrators edit the list on the Settings page."""
+    name = models.CharField(max_length=30, unique=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return self.name
+
+
 class StoryQuerySet(models.QuerySet):
     def public(self):
         """Stories every reader may see: not hidden, not waiting for review and not a draft."""
@@ -41,6 +52,8 @@ class Story(models.Model):
     cover = models.ImageField(upload_to=cover_path, blank=True)
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=DONE)
     genres = models.ManyToManyField(Genre, related_name="stories", blank=True)
+    languages = models.ManyToManyField(Language, related_name="stories", blank=True)
+    next_chapter_date = models.DateField(null=True, blank=True)  # when the author plans to add one
     is_published = models.BooleanField(default=True)
     in_review = models.BooleanField(default=False)  # held by a rule until an admin decides
     rejected = models.BooleanField(default=False)  # the author may fix it and send it back
@@ -69,6 +82,19 @@ class Story(models.Model):
         self.rejected = value == workflow.REJECTED
         self.in_review = value == workflow.IN_REVIEW
         self.is_published = value in (workflow.PUBLIC, workflow.IN_REVIEW)
+
+
+class Chapter(models.Model):
+    """One part of a story. Story.content always holds all chapters joined, so that the rules,
+    the AI check and the recommender read the whole story. A story without rows has one chapter."""
+    story = models.ForeignKey(Story, on_delete=models.CASCADE, related_name="chapters")
+    number = models.PositiveIntegerField()
+    title = models.CharField(max_length=100, blank=True)
+    content = models.TextField()
+
+    class Meta:
+        ordering = ["number"]
+        constraints = [models.UniqueConstraint(fields=["story", "number"], name="one_chapter_per_number")]
 
 
 class Rating(models.Model):

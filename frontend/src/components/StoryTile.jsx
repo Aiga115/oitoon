@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { formatDate, ratingText } from "../utils";
+import { formatDay, ratingText } from "../utils";
 import Cover from "./Cover";
 
 export default function StoryTile({ story }) {
@@ -17,6 +17,13 @@ export default function StoryTile({ story }) {
         {story.state === "rejected" && " · rejected"}
         {story.state === "hidden" && " · hidden"}
       </span>
+      {(story.language_names.length > 0 || story.chapter_count > 1) && (
+        <span className="meta">
+          {[story.language_names.join(", "), story.chapter_count > 1 && `${story.chapter_count} chapters`]
+            .filter(Boolean).join(" · ")}
+        </span>
+      )}
+      {story.next_chapter_date && <span className="meta">Next chapter: {formatDay(story.next_chapter_date)}</span>}
       <p className="excerpt">{story.excerpt}</p>
       <span className="meta">{ratingText(story)}</span>
     </div>

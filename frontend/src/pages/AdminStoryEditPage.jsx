@@ -21,22 +21,12 @@ export default function AdminStoryEditPage() {
       .catch((err) => setError(errorText(err)));
   }, [id]);
 
-  async function handleSave(
-    title,
-    content,
-    cover,
-    removeCover,
-    status,
-    genres,
-  ) {
+  async function handleSave(values) {
     setError("");
     try {
       await api.put(
         `/admin/stories/${id}/`,
-        storyFormData(title, content, cover, removeCover, {
-          genres,
-          is_published: published,
-        }),
+        storyFormData({ ...values, is_published: published }),
       );
       navigate("/admin/stories");
     } catch (err) {
@@ -51,7 +41,8 @@ export default function AdminStoryEditPage() {
     <StoryForm
       heading={`Edit story by ${story.author_username}`}
       initialTitle={story.title}
-      initialContent={story.content}
+      initialChapters={story.chapters}
+      initialLanguages={story.languages}
       submitLabel="Save"
       initialCover={story.cover}
       onSubmit={handleSave}

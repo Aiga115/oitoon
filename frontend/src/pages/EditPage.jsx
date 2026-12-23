@@ -19,21 +19,14 @@ export default function EditPage() {
       .catch(() => setError("Story not found."));
   }, [id]);
 
-  async function handleSave(
-    title,
-    content,
-    cover,
-    removeCover,
-    status,
-    genres,
-  ) {
+  async function handleSave(values) {
     setError("");
     try {
       await api.put(
         `/stories/${id}/`,
-        storyFormData(title, content, cover, removeCover, { status, genres }),
+        storyFormData(values),
       );
-      navigate(status === "draft" ? "/my-stories" : `/stories/${id}`);
+      navigate(values.status === "draft" ? "/my-stories" : `/stories/${id}`);
     } catch (err) {
       setError(errorText(err));
     }
@@ -48,7 +41,9 @@ export default function EditPage() {
     <StoryForm
       heading="Edit story"
       initialTitle={story.title}
-      initialContent={story.content}
+      initialChapters={story.chapters}
+      initialLanguages={story.languages}
+      initialNextDate={story.next_chapter_date}
       initialCover={story.cover}
       initialStatus={story.status}
       initialGenres={story.genres}

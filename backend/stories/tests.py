@@ -1,10 +1,13 @@
+from django.utils import timezone
+from datetime import timedelta
+import json
 import unittest
 from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
 import ai
 from . import jobs, recommender, textsim
-from .models import AiJob, Setting, Comment, PolicyDecision, RuleVersion, Genre, PolicyRule, Role, AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import Chapter, Language, AiJob, Setting, Comment, PolicyDecision, RuleVersion, Genre, PolicyRule, Role, AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
 import io
 import tempfile
 from unittest.mock import patch
@@ -1292,4 +1295,78 @@ class ColdStartTests(BaseTest):
         self.assertEqual(mode, "personalised")
         self.assertEqual(ids[0], new_match.pk)
         self.assertNotIn(new_other.pk, ids)
+
+
+class LanguageTests(BaseTest):
+    def test_the_three_languages_are_there_and_a_story_can_have_several(self):
+        names = [l["name"] for l in self.client.get("/api/languages/").data]
+        self.assertEqual(names, ["English", "Russian", "Kyrgyz"])
+        ids = [Language.objects.get(name=n).pk for n in ("Russian", "Kyrgyz")]
+        self.login_as(self.anna)
+        r = self.client.post("/api/stories/", {"title": "t", "content": "<p>x</p>", "languages": ids})
+        self.assertEqual((r.status_code, r.data["language_names"]), (201, ["Russian", "Kyrgyz"]))
+        found = self.client.get(f"/api/stories/?language={ids[1]}").data
+        self.assertEqual([s["id"] for s in found], [r.data["id"]])
+
+    def test_admins_edit_the_list(self):
+        self.login_as(self.admin)
+        r = self.client.post("/api/admin/languages/", {"name": "Türkçe"})
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(self.client.post("/api/admin/languages/", {"name": "english"}).status_code, 400)
+        self.assertEqual(self.client.delete(f"/api/admin/languages/{r.data['id']}/").status_code, 204)
+        english = Language.objects.get(name="English")
+        self.story.languages.add(english)
+        self.assertEqual(self.client.delete(f"/api/admin/languages/{english.pk}/").status_code, 400)
+        self.login_as(self.ben)
+        self.assertEqual(self.client.post("/api/admin/languages/", {"name": "x"}).status_code, 403)
+
+
+class ChapterTests(BaseTest):
+    TWO = [{"title": "One", "content": "<p>first part</p>"}, {"title": "", "content": "<p>second part</p>"}]
+
+    def publish(self, **extra):
+        self.login_as(self.anna)
+        data = {"title": "t", "chapters": self.TWO, **extra}
+        return self.client.post("/api/stories/", data, format="json")
+
+    def test_chapters_are_saved_in_order_and_the_full_text_holds_them_all(self):
+        r = self.publish()
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual([c["title"] for c in r.data["chapters"]], ["One", ""])
+        for part in ("One", "first part", "second part"):
+            self.assertIn(part, Story.objects.get(pk=r.data["id"]).content)
+        listed = self.client.get("/api/stories/?mine=1").data[0]
+        self.assertEqual(listed["excerpt"], "first part")
+        self.assertEqual((listed["chapter_count"], "chapters" in listed), (2, False))
+
+    def test_an_edit_replaces_the_chapters_and_the_form_can_send_them_as_text(self):
+        url = f"/api/stories/{self.publish().data['id']}/"
+        three = self.TWO + [{"content": "<p>third</p><script>bad()</script>"}]
+        r = self.client.put(url, {"title": "t", "chapters": json.dumps(three)}, format="multipart")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["chapter_count"], 3)
+        self.assertNotIn("script", r.data["content"])
+        r = self.client.put(url, {"title": "t", "content": "<p>one text</p>"})
+        self.assertEqual([c["content"] for c in r.data["chapters"]], ["<p>one text</p>"])
+        self.assertFalse(Chapter.objects.exists())
+
+    def test_wrong_chapters_are_refused(self):
+        self.login_as(self.anna)
+        for chapters in ([], "text", [{"title": "a", "content": "<p> </p>"}], ["x"]):
+            r = self.client.post("/api/stories/", {"title": "t", "chapters": chapters}, format="json")
+            self.assertEqual(r.status_code, 400, chapters)
+        self.assertEqual(self.client.post("/api/stories/", {"title": "t"}).status_code, 400)
+        Setting.objects.create(key="story.max_chapters", value=1)
+        self.assertEqual(self.publish().status_code, 400)
+
+    def test_the_date_of_the_next_chapter(self):
+        tomorrow = timezone.localdate() + timedelta(days=1)
+        r = self.publish(status="coming_out", next_chapter_date=str(tomorrow))
+        self.assertEqual(r.data["next_chapter_date"], str(tomorrow))
+        url = f"/api/stories/{r.data['id']}/"
+        past = str(tomorrow - timedelta(days=5))
+        r = self.client.put(url, {"title": "t", "status": "coming_out", "next_chapter_date": past})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.put(url, {"title": "t", "status": "done", "next_chapter_date": str(tomorrow)})
+        self.assertIsNone(r.data["next_chapter_date"])
 

@@ -3,10 +3,11 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import "react-quill-new/dist/quill.snow.css"; // needed so the bigger/smaller sizes display
 import api, { errorText } from "../api";
 import { useAuth } from "../AuthContext";
+import ChapterReader from "../components/ChapterReader";
 import Comments from "../components/Comments";
 import Cover from "../components/Cover";
 import RatingStars from "../components/RatingStars";
-import { formatDate, ratingText } from "../utils";
+import { formatDate, formatDay, ratingText } from "../utils";
 
 export default function StoryPage() {
   const { id } = useParams();
@@ -150,6 +151,9 @@ export default function StoryPage() {
           </span>
           <span>{formatDate(story.created_at)}</span>
           <span>{story.status_label}</span>
+          {story.language_names.length > 0 && <span>Written in {story.language_names.join(", ")}</span>}
+          {story.chapter_count > 1 && <span>{story.chapter_count} chapters</span>}
+          {story.next_chapter_date && <span>Next chapter: {formatDay(story.next_chapter_date)}</span>}
           {story.genre_names.length > 0 && (
             <span>{story.genre_names.join(", ")}</span>
           )}
@@ -186,14 +190,7 @@ export default function StoryPage() {
         </div>
       </div>
 
-      <div className="story-text">
-        <div className="ql-snow story-body">
-          <div
-            className="ql-editor"
-            dangerouslySetInnerHTML={{ __html: story.content }}
-          />
-        </div>
-      </div>
+      <ChapterReader key={story.id} story={story} />
 
       {story.status !== "draft" && (
         <Comments storyId={id} canWrite={story.state === "public"} />
