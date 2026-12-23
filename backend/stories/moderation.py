@@ -11,6 +11,8 @@ from django.utils import timezone
 import ai
 from policy import RuleError, evaluate, load, uses, workflow
 
+from . import notify
+
 from .models import (AiScore, CommentEvent, CommentReport, ModerationEvent, PolicyDecision,
                      PolicyRule, Rating, Story)
 
@@ -104,6 +106,8 @@ def move(story, action, role, actor=None, note=""):
     story.save(update_fields=["is_published", "in_review", "rejected"])
     ModerationEvent.objects.create(story=story, action=action, from_state=before,
                                    to_state=story.state, actor=actor, note=note.strip()[:500])
+    notify.moderation(story.author, story, f'Your story "{story.title}"', action, actor, note)
+    notify.followers_of_new_story(story)  # an approval can be the first time it is public
     if action in ("approve", "reject"):
         story.decisions.filter(outcome="", comment=None).update(
             outcome="approved" if action == "approve" else "rejected",
@@ -130,6 +134,8 @@ def move_comment(comment, action, role, actor=None, note=""):
     comment.save(update_fields=["state"])
     CommentEvent.objects.create(comment=comment, action=action, from_state=before,
                                 to_state=comment.state, actor=actor, note=note.strip()[:500])
+    notify.moderation(comment.author, comment.story, f'Your comment on "{comment.story.title}"',
+                      action, actor, note)
     if action in ("approve", "reject"):
         comment.decisions.filter(outcome="").update(
             outcome="approved" if action == "approve" else "rejected",

@@ -14,15 +14,15 @@ from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from policy import workflow
 from policy.vocabulary import ACTIONS, EVENTS, FACTS
 
-from . import moderation, recommender
+from . import moderation, notify, recommender
 
 from .permissions import IsAuthorOrReadOnly, IsNormalUser
-from .models import Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import Profile, Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
 from .serializers import (AdminStorySerializer, AdminTokenSerializer, AdminUserSerializer,
                           GenreSerializer, PolicyDecisionSerializer, PolicyRuleSerializer, RatingSerializer, RegisterSerializer,
                           StorySerializer, UserTokenSerializer,
                           ReviewSerializer, CommentSerializer, CommentReviewSerializer,
-                          VoteSerializer)
+                          VoteSerializer, ProfileSerializer)
 
 class GenreListView(generics.ListAPIView):
     queryset = Genre.objects.all()
@@ -78,6 +78,7 @@ class StoryListCreateView(generics.ListCreateAPIView):
             story = serializer.save(author=self.request.user)
             if story.status != Story.DRAFT:
                 moderation.check_publication(story, ai_facts)
+                notify.followers_of_new_story(story)
 
 
 class StoryDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -102,6 +103,7 @@ class StoryDetailView(generics.RetrieveUpdateDestroyAPIView):
             # Check again when a draft is published or the story itself changes.
             if story.status != Story.DRAFT and (was_draft or what_rules_read(story) != before):
                 moderation.check_publication(story, ai_facts)
+            notify.followers_of_new_story(story)
 
 
 def ask_ai(serializer):
@@ -117,17 +119,87 @@ def what_rules_read(story):
     return story.title, story.content, sorted(genre.id for genre in story.genres.all())
 
 
+def profile_data(author, request):
+    """The public card of an author, used by the author page and the Following page."""
+    profile = Profile.objects.filter(user=author).first() or Profile(user=author)
+    stories = Story.objects.public().filter(author=author).order_by("-created_at")
+    return {
+        "username": author.username,
+        **ProfileSerializer(profile, context={"request": request}).data,
+        "date_joined": author.date_joined,
+        "followers": author.followers.count(),
+        "stories": [{"id": s.id, "title": s.title, "status_label": s.get_status_display(),
+                     "created_at": s.created_at} for s in stories],
+    }
+
+
 class AuthorProfileView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request, username):
         author = get_object_or_404(User, username=username, is_staff=False)
-        stories = Story.objects.public().filter(author=author).prefetch_related("genres")
+        user = request.user
         return Response({
-            "username": author.username,
-            "date_joined": author.date_joined,
-            "stories": StorySerializer(stories, many=True, context={"request": request}).data,
+            **profile_data(author, request),
+            "following": user.is_authenticated and author.followers.filter(follower=user).exists(),
         })
+
+
+class MyProfileView(generics.RetrieveUpdateAPIView):
+    """Read and change your own nickname, description and avatar."""
+    serializer_class = ProfileSerializer
+    permission_classes = [IsNormalUser]
+
+    def get_object(self):
+        return Profile.objects.get_or_create(user=self.request.user)[0]
+
+
+class FollowView(APIView):
+    """PUT follows an author, DELETE stops."""
+    permission_classes = [IsNormalUser]
+
+    def author(self, username):
+        return get_object_or_404(User, username=username, is_staff=False)
+
+    def answer(self, author, following):
+        return Response({"following": following, "followers": author.followers.count()})
+
+    def put(self, request, username):
+        author = self.author(username)
+        if author == request.user:
+            raise ValidationError({"detail": "You cannot follow yourself."})
+        Follow.objects.get_or_create(follower=request.user, author=author)
+        return self.answer(author, True)
+
+    def delete(self, request, username):
+        author = self.author(username)
+        Follow.objects.filter(follower=request.user, author=author).delete()
+        return self.answer(author, False)
+
+
+class FollowingView(APIView):
+    """The authors you follow, the latest followed first."""
+    permission_classes = [IsNormalUser]
+
+    def get(self, request):
+        follows = Follow.objects.filter(follower=request.user).select_related("author").order_by("-created_at")
+        return Response([profile_data(f.author, request) for f in follows])
+
+
+class NotificationListView(APIView):
+    """GET: your latest notifications and how many are unread. POST: mark all as read."""
+    permission_classes = [IsNormalUser]
+
+    def get(self, request):
+        mine = Notification.objects.filter(user=request.user)
+        return Response({
+            "unread": mine.filter(is_read=False).count(),
+            "items": list(mine.values("id", "story", "text", "is_read", "created_at")[:50]),
+        })
+
+    def post(self, request):
+        Notification.objects.filter(user=request.user, is_read=False).update(is_read=True)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class RatingView(APIView):

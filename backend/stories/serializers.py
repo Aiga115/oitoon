@@ -8,7 +8,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from policy import RuleError, split
 
-from .models import Comment, CommentEvent, Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
+from .models import Profile, Comment, CommentEvent, Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
 from .moderation import rule_uses_ai
 
 # Only these tags/attributes survive. They match what the Quill toolbar can produce
@@ -17,6 +17,31 @@ ALLOWED_TAGS = {"p", "br", "strong", "em", "u", "span"}
 ALLOWED_ATTRIBUTES = {"span": {"class"}, "p": {"class"}}
 MAX_COVER_BYTES = 2 * 1024 * 1024        # 2 MB
 ALLOWED_COVER_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+def check_image(value, what):
+    """The same limits for covers and avatars."""
+    if value.size > MAX_COVER_BYTES:
+        raise serializers.ValidationError(f"The {what} must be 2 MB or smaller.")
+    if getattr(value, "content_type", None) not in ALLOWED_COVER_TYPES:
+        raise serializers.ValidationError("Use a JPEG, PNG or WEBP image.")
+    return value
+
+
+class ProfileSerializer(serializers.ModelSerializer):
+    avatar = serializers.ImageField(required=False, allow_null=True)
+
+    class Meta:
+        model = Profile
+        fields = ["nickname", "bio", "avatar"]
+
+    def validate_avatar(self, value):
+        return value and check_image(value, "avatar")
+
+    def update(self, instance, validated_data):
+        if "avatar" in validated_data:  # replaced or removed: delete the old file first
+            instance.avatar.delete(save=False)
+        return super().update(instance, validated_data)
+
 
 class GenreSerializer(serializers.ModelSerializer):
     class Meta:
@@ -70,11 +95,7 @@ class StorySerializer(serializers.ModelSerializer):
     def validate_cover(self, value):
         if value is None:                       # None means "remove the cover"
             return value
-        if value.size > MAX_COVER_BYTES:
-            raise serializers.ValidationError("The cover image must be 2 MB or smaller.")
-        if getattr(value, "content_type", None) not in ALLOWED_COVER_TYPES:
-            raise serializers.ValidationError("Use a JPEG, PNG or WEBP image.")
-        return value
+        return check_image(value, "cover image")
 
     def update(self, instance, validated_data):
         if "cover" in validated_data:           # replaced or removed: delete the old file first

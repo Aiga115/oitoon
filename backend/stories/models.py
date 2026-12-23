@@ -44,6 +44,7 @@ class Story(models.Model):
     is_published = models.BooleanField(default=True)
     in_review = models.BooleanField(default=False)  # held by a rule until an admin decides
     rejected = models.BooleanField(default=False)  # the author may fix it and send it back
+    announced = models.BooleanField(default=False)  # followers are told about a story only once
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -156,6 +157,44 @@ class CommentReport(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["comment", "user"], name="one_report_each")]
+
+
+def avatar_path(instance, filename):
+    ext = os.path.splitext(filename)[1].lower()
+    return f"avatars/{uuid.uuid4().hex}{ext}"
+
+
+class Profile(models.Model):
+    """What a person tells about themselves. All of it is optional."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile")
+    nickname = models.CharField(max_length=30, blank=True)
+    bio = models.CharField(max_length=300, blank=True)
+    avatar = models.ImageField(upload_to=avatar_path, blank=True)
+
+
+@receiver(post_delete, sender=Profile)
+def delete_avatar_file(sender, instance, **kwargs):
+    instance.avatar.delete(save=False)
+
+
+class Follow(models.Model):
+    follower = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="following")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="followers")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["follower", "author"], name="follow_once")]
+
+
+class Notification(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications")
+    story = models.ForeignKey(Story, on_delete=models.CASCADE, related_name="+")  # where a click goes
+    text = models.CharField(max_length=700)
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
 
 
 class AiScore(models.Model):
