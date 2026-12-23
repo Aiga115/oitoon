@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import ReactQuill from "react-quill-new";
 import "react-quill-new/dist/quill.snow.css";
 import useGenres from "../useGenres";
+import useSettings from "../useSettings";
 
 const modules = {
   toolbar: [
@@ -10,7 +11,6 @@ const modules = {
   ],
 };
 const formats = ["size", "bold", "italic", "underline"];
-const MAX_MB = 2;
 
 export default function StoryForm({
   heading,
@@ -26,6 +26,7 @@ export default function StoryForm({
   extra,
 }) {
   const genreList = useGenres();
+  const maxMb = useSettings()["upload.max_image_mb"];
   const [title, setTitle] = useState(initialTitle);
   const [content, setContent] = useState(initialContent);
   const [genres, setGenres] = useState(initialGenres); // slugs
@@ -46,8 +47,8 @@ export default function StoryForm({
 
   function chooseFile(e) {
     const file = e.target.files[0];
-    if (file && file.size > MAX_MB * 1024 * 1024) {
-      setFileError(`The image must be ${MAX_MB} MB or smaller.`);
+    if (file && file.size > maxMb * 1024 * 1024) {
+      setFileError(`The image must be ${maxMb} MB or smaller.`);
       e.target.value = "";
       return;
     }
@@ -106,7 +107,7 @@ export default function StoryForm({
       </fieldset>
 
       <label>
-        Cover image (optional: JPEG, PNG or WEBP, up to {MAX_MB} MB)
+        Cover image (optional: JPEG, PNG or WEBP, up to {maxMb} MB)
         <input
           ref={fileInput}
           type="file"

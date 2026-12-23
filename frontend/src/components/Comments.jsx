@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import api, { errorText } from "../api";
 import { useAuth } from "../AuthContext";
+import useSettings from "../useSettings";
 import { formatDate } from "../utils";
 
 const LABELS = {
@@ -12,6 +13,7 @@ const LABELS = {
 
 export default function Comments({ storyId, canWrite }) {
   const { user, admin, can } = useAuth();
+  const maxLength = useSettings()["comment.max_length"];
   const [comments, setComments] = useState([]);
   const [text, setText] = useState("");
   const [editing, setEditing] = useState(null); // { id, text }
@@ -75,7 +77,7 @@ export default function Comments({ storyId, canWrite }) {
           </p>
           {editing?.id === c.id ? (
             <>
-              <textarea rows="3" maxLength="2000" value={editing.text}
+              <textarea rows="3" maxLength={maxLength} value={editing.text}
                 onChange={(e) => setEditing({ id: c.id, text: e.target.value })} />
               <button onClick={save}>Save</button>{" "}
               <button className="secondary" onClick={() => setEditing(null)}>Cancel</button>
@@ -115,7 +117,7 @@ export default function Comments({ storyId, canWrite }) {
       {error && <p className="error">{error}</p>}
       {canWrite && can("comment.write") && (
         <div>
-          <textarea rows="3" maxLength="2000" placeholder="Write a comment" value={text}
+          <textarea rows="3" maxLength={maxLength} placeholder="Write a comment" value={text}
             onChange={(e) => setText(e.target.value)} />
           <button onClick={add} disabled={!text.trim()}>Comment</button>
         </div>

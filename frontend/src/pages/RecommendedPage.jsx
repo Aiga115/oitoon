@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import api, { errorText } from "../api";
 import Hero from "../components/Hero";
 import StoryTile from "../components/StoryTile";
+import useSettings from "../useSettings";
 
 export default function RecommendedPage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const needed = useSettings()["recommend.min_ratings"];
 
   useEffect(() => {
     api
@@ -29,15 +31,15 @@ export default function RecommendedPage() {
             : "Top-rated stories"
         }
       />
-      {!personal && data.ratings_given < 3 && (
+      {!personal && data.ratings_given < needed && (
         <p className="notice">
           You have rated {data.ratings_given}{" "}
-          {data.ratings_given === 1 ? "story" : "stories"}. Rate at least 3 to
+          {data.ratings_given === 1 ? "story" : "stories"}. Rate at least {needed} to
           get personal recommendations. Until then, here are the top-rated
           stories.
         </p>
       )}
-      {!personal && data.ratings_given >= 3 && (
+      {!personal && data.ratings_given >= needed && (
         <p className="notice">
           No personal match yet, so here are the top-rated stories.
         </p>

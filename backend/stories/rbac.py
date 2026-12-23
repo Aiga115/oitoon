@@ -21,6 +21,7 @@ PERMISSIONS = {
     "review.decide": ("Approve or reject held stories and comments", True),
     "policy.edit": ("Write and change rules", True),
     "log.view": ("Read the rule log", True),
+    "settings.manage": ("Change settings and genres", True),
     "role.manage": ("Change roles and give them to people", True),
 }
 LOCKED = "admin"  # always has every staff permission, so nobody can lock everyone out

@@ -34,6 +34,7 @@ export default function Navbar() {
       {admin && can("policy.edit") && <Link to="/admin/rules">Rules</Link>}
       {admin && can("log.view") && <Link to="/admin/log">Rule log</Link>}
       {admin && can("role.manage") && <Link to="/admin/roles">Roles</Link>}
+      {admin && can("settings.manage") && <Link to="/admin/settings">Settings</Link>}
       <span className="spacer" />
       {user && <Link to={`/authors/${user}`}>{user}</Link>}
       {user && (

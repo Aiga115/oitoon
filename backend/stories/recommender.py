@@ -6,16 +6,14 @@ from django.db.models import Avg, Count
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
+from . import config
 from .models import Rating, Story
 
 CACHE_KEY = "similarity_matrix"
 CACHE_SECONDS = 3600
-MIN_SHARED_RATERS = 2
-MIN_RATINGS = 3
-TOP_N = 10
 
 
-def similarity_from_ratings(ratings, min_shared=MIN_SHARED_RATERS):
+def similarity_from_ratings(ratings, min_shared=2):
     """ratings: DataFrame with columns user_id, story_id, value.
     Returns a story x story DataFrame of similarities between -1 and 1."""
     if ratings.empty:
@@ -45,7 +43,7 @@ def get_similarity():
     if sim is None:
         rows = Rating.objects.values("user_id", "story_id", "value")
         ratings = pd.DataFrame(list(rows), columns=["user_id", "story_id", "value"])
-        sim = similarity_from_ratings(ratings)
+        sim = similarity_from_ratings(ratings, config.get("recommend.min_shared_raters"))
         cache.set(CACHE_KEY, sim, CACHE_SECONDS)
     return sim
 
@@ -64,24 +62,26 @@ def score_candidates(sim, my_ratings):
     return scores
 
 
-def top_rated_ids(user, my_ratings):
-    """Fallback: best-rated public stories with at least 2 ratings (not the reader's own, not already rated)."""
+def top_rated_ids(user, my_ratings, limits):
+    """Fallback: best-rated public stories with enough ratings (not the reader's own, not already rated)."""
     stories = (
         Story.objects.public()
         .exclude(author=user)
         .exclude(id__in=list(my_ratings))
         .annotate(num=Count("ratings"), avg=Avg("ratings__value"))
-        .filter(num__gte=2)
+        .filter(num__gte=limits["recommend.top_min_ratings"])
         .order_by("-avg", "-num", "-created_at")
     )
-    return list(stories.values_list("id", flat=True)[:TOP_N])
+    return list(stories.values_list("id", flat=True)[:limits["recommend.count"]])
 
 
 def recommend_for(user):
     """Returns (mode, story ids in order, number of ratings the reader has given)."""
     my_ratings = dict(Rating.objects.filter(user=user).values_list("story_id", "value"))
 
-    if len(my_ratings) >= MIN_RATINGS:
+    limits = config.values()
+
+    if len(my_ratings) >= limits["recommend.min_ratings"]:
         scores = score_candidates(get_similarity(), my_ratings)
         allowed = set(
             Story.objects.public().exclude(author=user)
@@ -90,9 +90,9 @@ def recommend_for(user):
         scores = scores[scores.index.isin(allowed)]
         scores = scores[scores > 0].sort_values(ascending=False, kind="stable")
         if len(scores) > 0:
-            return "personalised", [int(i) for i in scores.index[:TOP_N]], len(my_ratings)
+            return "personalised", [int(i) for i in scores.index[:limits["recommend.count"]]], len(my_ratings)
 
-    return "top_rated", top_rated_ids(user, my_ratings), len(my_ratings)
+    return "top_rated", top_rated_ids(user, my_ratings, limits), len(my_ratings)
 
 
 @receiver([post_save, post_delete], sender=Rating)
