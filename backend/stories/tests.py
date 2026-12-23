@@ -1192,3 +1192,55 @@ class BackgroundCheckTests(BaseTest):
         jobs.run_pending()
         self.assertEqual(Comment.objects.get().state, "in_review")
 
+
+class ReplyTests(BaseTest):
+    def setUp(self):
+        super().setUp()
+        self.url = f"/api/stories/{self.story.pk}/comments/"
+        self.first = Comment.objects.create(story=self.story, author=self.ben, text="first")
+
+    def post(self, user, text, reply_to):
+        self.login_as(user)
+        return self.client.post(self.url, {"text": text, "reply_to": reply_to})
+
+    def told(self, user):
+        return [n.text for n in Notification.objects.filter(user=user) if "replied" in n.text]
+
+    def test_a_reply_goes_under_the_comment_and_its_writer_is_told(self):
+        r = self.post(self.anna, "thanks", self.first.pk)
+        self.assertEqual((r.status_code, r.data["parent"], r.data["reply_to_username"]),
+                         (201, self.first.pk, self.ben.username))
+        self.assertEqual(len(self.told(self.ben)), 1)
+        # A reply to a reply stays one level deep, and tells the person who was answered.
+        r2 = self.post(self.ben, "welcome", r.data["id"])
+        self.assertEqual((r2.data["parent"], r2.data["reply_to_username"]), (self.first.pk, self.anna.username))
+        self.assertEqual(len(self.told(self.anna)), 1)
+
+    def test_nobody_is_told_about_their_own_reply(self):
+        self.post(self.ben, "and more", self.first.pk)
+        self.assertEqual(self.told(self.ben), [])
+
+    def test_only_public_comments_of_this_story_can_be_answered(self):
+        other = Story.objects.create(author=self.anna, title="o", content="<p>x</p>")
+        elsewhere = Comment.objects.create(story=other, author=self.ben, text="e")
+        held = Comment.objects.create(story=self.story, author=self.ben, text="h", state="in_review")
+        for target in (elsewhere.pk, held.pk, 999999, "abc"):
+            self.assertEqual(self.post(self.anna, "x", target).status_code, 400, target)
+
+    def test_a_held_reply_tells_nobody_until_it_is_approved(self):
+        PolicyRule.objects.create(name="c", text="RULE c PRIORITY 1 ON comment.create WHEN comment.words > 3 THEN HOLD_FOR_REVIEW")
+        r = self.post(self.anna, "one two three four", self.first.pk)
+        self.assertEqual((r.data["state"], self.told(self.ben)), ("in_review", []))
+        self.login_as(self.admin)
+        self.client.post(f"/api/admin/comments/{r.data['id']}/approve/")
+        self.assertEqual(len(self.told(self.ben)), 1)
+
+    def test_replies_disappear_with_the_comment_above(self):
+        self.post(self.anna, "thanks", self.first.pk)
+        Comment.objects.filter(pk=self.first.pk).update(state="hidden")
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(self.url).data, [])
+        self.login_as(self.ben)
+        self.client.delete(f"/api/comments/{self.first.pk}/")
+        self.assertFalse(Comment.objects.exists())
+

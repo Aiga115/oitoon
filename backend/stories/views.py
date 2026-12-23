@@ -423,15 +423,29 @@ class CommentListView(generics.ListCreateAPIView):
         return get_object_or_404(Story.objects.filter(visible), pk=self.kwargs["pk"])
 
     def get_queryset(self):
-        visible = Q(state=workflow.PUBLIC)
+        # A reply is shown only while the comment above it is shown.
+        visible = Q(state=workflow.PUBLIC) & (Q(parent=None) | Q(parent__state=workflow.PUBLIC))
         if self.request.user.is_authenticated:
             visible |= Q(author=self.request.user)
-        return self.story().comments.filter(visible).select_related("author").prefetch_related("votes")
+        comments = self.story().comments.filter(visible)
+        return comments.select_related("author", "answered__author").prefetch_related("votes")
+
+    def answered(self, story):
+        """The comment named in "reply_to", or None for a new comment."""
+        wanted = str(self.request.data.get("reply_to") or "")
+        if not wanted:
+            return None
+        found = story.comments.filter(pk=wanted, state=workflow.PUBLIC).first() if wanted.isdigit() else None
+        if found is None or (found.parent and found.parent.state != workflow.PUBLIC):
+            raise ValidationError({"detail": "You cannot reply to that comment."})
+        return found
 
     def perform_create(self, serializer):
         story = self.story()
+        answered = self.answered(story)
+        parent = answered and (answered.parent or answered)
         with transaction.atomic():
-            comment = serializer.save(author=self.request.user, story=story)
+            comment = serializer.save(author=self.request.user, story=story, answered=answered, parent=parent)
             jobs.check_comment(comment)
         jobs.start()
         comment.refresh_from_db()

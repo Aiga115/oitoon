@@ -151,3 +151,9 @@ Every saved change of a rule's text is kept as a version with who and when. To g
 version in the box and save it. Deleting a rule deletes its history.
 
 The AI also gives `ai.spam` and, for stories, `ai.genres`. See `docs/ai-checks.md`.
+
+## Replies
+
+Readers can reply to a comment. Replies are shown one level deep, under the comment. A reply is a
+normal comment: the same rules, reports and review apply. The person answered is notified when the
+reply becomes public. Deleting a comment also deletes its replies.
