@@ -17,7 +17,6 @@ export default function StoryTile({ story }) {
         {story.state === "rejected" && " · rejected"}
         {story.state === "hidden" && " · hidden"}
       </span>
-      <span className="meta">{ratingText(story)}</span>
       <p className="excerpt">{story.excerpt}</p>
       <span className="meta">{ratingText(story)}</span>
     </div>

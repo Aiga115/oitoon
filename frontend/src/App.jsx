@@ -17,6 +17,8 @@ import AdminLogPage from "./pages/AdminLogPage";
 import AdminReviewPage from "./pages/AdminReviewPage";
 import AdminRulesPage from "./pages/AdminRulesPage";
 import MyStoriesPage from "./pages/MyStoriesPage";
+import FollowingPage from "./pages/FollowingPage";
+import NotificationsPage from "./pages/NotificationsPage";
 import Footer from "./components/Footer";
 import RecommendedPage from "./pages/RecommendedPage";
 
@@ -33,6 +35,8 @@ export default function App() {
           <Route path="/admin/login" element={<LoginPage isAdmin />} />
           <Route path="/my-stories" element={<ProtectedRoute><MyStoriesPage /></ProtectedRoute>} />
           <Route path="/recommended" element={<ProtectedRoute><RecommendedPage /></ProtectedRoute>} />
+          <Route path="/following" element={<ProtectedRoute><FollowingPage /></ProtectedRoute>} />
+          <Route path="/notifications" element={<ProtectedRoute><NotificationsPage /></ProtectedRoute>} />
 
           <Route
             path="/write"

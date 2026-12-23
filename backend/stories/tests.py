@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
 import ai
-from .models import AiScore, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
 import io
 import tempfile
 from unittest.mock import patch
@@ -807,4 +807,79 @@ class CommentTests(BaseTest):
         self.assertEqual(self.client.put(url, {"value": 5}).status_code, 400)
         Comment.objects.filter(pk=comment.pk).update(state="hidden")
         self.assertEqual(self.client.put(url, {"value": 1}).status_code, 404)
+
+
+class FollowTests(BaseTest):
+    def follow(self, user=None):
+        self.login_as(user or self.ben)
+        return self.client.put("/api/authors/anna/follow/")
+
+    def publish(self, content="<p>Hello</p>", status="done"):
+        self.login_as(self.anna)
+        r = self.client.post("/api/stories/", {"title": "New", "content": content, "status": status})
+        self.assertEqual(r.status_code, 201, r.data)
+        return Story.objects.get(pk=r.data["id"])
+
+    def told(self, user):
+        self.login_as(user)
+        return [n["text"] for n in self.client.get("/api/notifications/").data["items"]]
+
+    def rule(self, condition, action):
+        PolicyRule.objects.create(name="f", text=f"RULE f PRIORITY 1 ON story.publish WHEN {condition} THEN {action}")
+
+    def test_follow_and_stop(self):
+        self.assertEqual(self.follow().data, {"following": True, "followers": 1})
+        self.assertEqual(self.follow().data["followers"], 1)  # twice is still once
+        self.assertTrue(self.client.get("/api/authors/anna/").data["following"])
+        r = self.client.delete("/api/authors/anna/follow/")
+        self.assertEqual(r.data, {"following": False, "followers": 0})
+
+    def test_who_cannot_follow(self):
+        self.assertEqual(self.follow(self.anna).status_code, 400)
+        self.assertEqual(self.follow(self.admin).status_code, 403)
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.put("/api/authors/anna/follow/").status_code, 401)
+
+    def test_the_feed_has_only_public_stories_of_followed_authors(self):
+        Story.objects.create(author=self.anna, title="Secret", content="x", status="draft")
+        self.follow()
+        self.assertEqual([s["title"] for s in self.client.get("/api/feed/").data], ["Anna story"])
+        self.client.delete("/api/authors/anna/follow/")
+        self.assertEqual(self.client.get("/api/feed/").data, [])
+
+    def test_followers_are_told_once(self):
+        self.follow()
+        story = self.publish()
+        self.client.put(f"/api/stories/{story.pk}/", {"title": "New 2", "content": "<p>Hi</p>", "status": "done"})
+        self.assertEqual(self.told(self.ben), ['anna published "New"'])
+
+    def test_a_draft_is_announced_when_it_is_published(self):
+        self.follow()
+        story = self.publish(status="draft")
+        self.assertEqual(self.told(self.ben), [])
+        self.login_as(self.anna)
+        self.client.put(f"/api/stories/{story.pk}/", {"title": "New", "content": "<p>Hi</p>", "status": "done"})
+        self.assertEqual(self.told(self.ben), ['anna published "New"'])
+
+    def test_a_held_story_is_announced_only_after_approval(self):
+        self.rule("story.words < 5", "HOLD_FOR_REVIEW")
+        self.follow()
+        story = self.publish()
+        self.assertEqual(self.told(self.ben), [])
+        self.assertEqual(self.told(self.anna), ['Your story "New" is waiting for review'])
+        self.login_as(self.admin)
+        self.client.post(f"/api/admin/stories/{story.pk}/approve/")
+        self.assertEqual(self.told(self.ben), ['anna published "New"'])
+        self.assertIn('Your story "New" was approved', self.told(self.anna))
+
+    def test_a_rejection_carries_the_reason_and_can_be_marked_read(self):
+        self.rule("story.words < 5", "HOLD_FOR_REVIEW")
+        story = self.publish()
+        self.login_as(self.admin)
+        self.client.post(f"/api/admin/stories/{story.pk}/reject/", {"note": "too short"})
+        self.assertIn('Your story "New" was rejected: too short', self.told(self.anna))
+        self.assertEqual(self.client.get("/api/notifications/").data["unread"], 2)
+        self.assertEqual(self.client.post("/api/notifications/").status_code, 204)
+        self.assertEqual(self.client.get("/api/notifications/").data["unread"], 0)
+        self.assertEqual(Notification.objects.filter(user=self.ben).count(), 0)
 

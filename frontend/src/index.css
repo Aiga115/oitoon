@@ -479,3 +479,4 @@ legend {
 button.vote { background: transparent; color: var(--ink); border: 1px solid var(--line); padding: 4px 12px; }
 button.vote.chosen { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 button.vote:disabled { cursor: default; }
+.notification.unread { font-weight: 700; }
