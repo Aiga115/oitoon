@@ -1,7 +1,7 @@
 """Refuse rules that are well written but make no sense."""
 from .errors import RuleError
-from .tree import Compare, Fact, Literal, Logic, Not
-from .vocabulary import ACTIONS, EVENTS, FACTS, NUMBER, NUMBER_LIST, TEXT, TEXT_LIST, YES_NO
+from .tree import Compare, Fact, Literal, Logic, Not, facts_in
+from .vocabulary import ACTIONS, EVENTS, FACTS, NUMBER, NUMBER_LIST, ONLY_IN, TEXT, TEXT_LIST, YES_NO
 
 LIST_OF = {NUMBER: NUMBER_LIST, TEXT: TEXT_LIST}
 
@@ -18,6 +18,9 @@ def check(rules):
             if action.name not in ACTIONS:
                 fail(action, f"unknown action {action.name}")
         require(rule.condition, YES_NO)
+        for fact in facts_in(rule.condition):
+            if rule.event not in ONLY_IN.get(fact.name, EVENTS):
+                fail(fact, f"a {rule.event} rule cannot read {fact.name}")
 
 
 def require(node, expected):

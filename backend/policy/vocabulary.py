@@ -3,16 +3,26 @@
 NUMBER, TEXT, YES_NO = "number", "text", "yes/no"
 TEXT_LIST, NUMBER_LIST = "list of texts", "list of numbers"
 
-EVENTS = {"story.publish"}
+EVENTS = {"story.publish", "comment.create", "report.create"}
 
 FACTS = {
     "story.words": NUMBER,
+    "comment.words": NUMBER,
+    "reports.count": NUMBER,  # reports on the comment since an admin last approved it
     "story.genres": TEXT_LIST,
     "author.story_count": NUMBER,  # earlier public stories
     "author.account_age_days": NUMBER,
     "author.average_rating": NUMBER,  # missing while the author has no ratings
     "ai.toxicity": NUMBER,  # 0 to 1, from the AI check; missing when it could not run
     "ai.status": TEXT,  # "ok", "partial" or "unavailable"; missing when the check is off
+}
+
+# Which facts each event has. author.* and ai.* exist for every event.
+ONLY_IN = {
+    "story.words": {"story.publish"},
+    "story.genres": {"story.publish"},
+    "comment.words": {"comment.create", "report.create"},
+    "reports.count": {"report.create"},
 }
 
 # A bigger number is stricter. It settles a tie between rules with the same priority.

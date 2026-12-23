@@ -1,3 +1,5 @@
+import html
+
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Avg, Count, F, Q
@@ -8,18 +10,19 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
-from rest_framework.permissions import AllowAny, IsAdminUser
+from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from policy import workflow
 from policy.vocabulary import ACTIONS, EVENTS, FACTS
 
 from . import moderation, recommender
 
 from .permissions import IsAuthorOrReadOnly, IsNormalUser
-from .models import Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
 from .serializers import (AdminStorySerializer, AdminTokenSerializer, AdminUserSerializer,
                           GenreSerializer, PolicyDecisionSerializer, PolicyRuleSerializer, RatingSerializer, RegisterSerializer,
                           StorySerializer, UserTokenSerializer,
-                          ReviewSerializer)
+                          ReviewSerializer, CommentSerializer, CommentReviewSerializer,
+                          VoteSerializer)
 
 class GenreListView(generics.ListAPIView):
     queryset = Genre.objects.all()
@@ -271,7 +274,130 @@ class AdminDecisionListView(generics.ListAPIView):
     permission_classes = [IsAdminUser]
 
     def get_queryset(self):
-        return PolicyDecision.objects.select_related("story__author", "reviewed_by")[:100]
+        return PolicyDecision.objects.select_related("story__author", "comment__author", "reviewed_by")[:100]
+
+
+class CommentListView(generics.ListCreateAPIView):
+    """The comments of one story. Writers also see their own held or hidden comments."""
+    serializer_class = CommentSerializer
+    permission_classes = [IsAuthorOrReadOnly]
+
+    def story(self):
+        visible = Q(is_published=True, in_review=False) & ~Q(status="draft")
+        if self.request.method == "GET" and self.request.user.is_authenticated:
+            visible |= Q(author=self.request.user)
+        return get_object_or_404(Story.objects.filter(visible), pk=self.kwargs["pk"])
+
+    def get_queryset(self):
+        visible = Q(state=workflow.PUBLIC)
+        if self.request.user.is_authenticated:
+            visible |= Q(author=self.request.user)
+        return self.story().comments.filter(visible).select_related("author").prefetch_related("votes")
+
+    def perform_create(self, serializer):
+        story = self.story()
+        ai_facts = moderation.ai_facts("", as_html(serializer.validated_data["text"]), ["comment.create"])
+        with transaction.atomic():
+            comment = serializer.save(author=self.request.user, story=story)
+            moderation.check_comment(comment, "comment.create", ai_facts)
+
+
+def as_html(text):
+    """A comment is plain text. The AI check reads HTML, so each line becomes a paragraph."""
+    return "".join(f"<p>{html.escape(line)}</p>" for line in text.splitlines())
+
+
+class CommentDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
+    """The writer edits or deletes a comment."""
+    queryset = Comment.objects.select_related("author", "story")
+    serializer_class = CommentSerializer
+    http_method_names = ["put", "delete", "options"]
+
+    def get_permissions(self):
+        return [IsAuthenticated()]
+
+    def check_object_permissions(self, request, comment):
+        super().check_object_permissions(request, comment)
+        if comment.author != request.user:
+            self.permission_denied(request, message="This is not your comment.")
+
+    def perform_update(self, serializer):
+        if serializer.instance.state == workflow.REJECTED:
+            raise ValidationError({"detail": "A rejected comment cannot be edited. Delete it and write a new one."})
+        ai_facts = moderation.ai_facts("", as_html(serializer.validated_data["text"]), ["comment.create"])
+        with transaction.atomic():
+            comment = serializer.save()
+            moderation.check_comment(comment, "comment.create", ai_facts)
+
+
+class AdminCommentDetailView(generics.DestroyAPIView):
+    """An admin may delete any comment."""
+    queryset = Comment.objects.all()
+    permission_classes = [IsAdminUser]
+
+
+class CommentReportView(APIView):
+    """One report for each reader. The report.create rules decide what happens."""
+    permission_classes = [IsNormalUser]
+
+    def post(self, request, pk):
+        comment = get_object_or_404(Comment.objects.filter(state=workflow.PUBLIC), pk=pk)
+        if comment.author == request.user:
+            raise ValidationError({"detail": "You cannot report your own comment."})
+        ai_facts = moderation.ai_facts("", as_html(comment.text), ["report.create"])
+        with transaction.atomic():
+            CommentReport.objects.get_or_create(comment=comment, user=request.user)
+            moderation.check_comment(comment, "report.create", ai_facts)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CommentVoteView(APIView):
+    """PUT gives a thumbs up or down (or changes it), DELETE takes it back."""
+    permission_classes = [IsNormalUser]
+
+    def comment(self, pk):
+        return get_object_or_404(Comment.objects.filter(state=workflow.PUBLIC), pk=pk)
+
+    def answer(self, comment):
+        return Response(CommentSerializer(comment, context={"request": self.request}).data)
+
+    def put(self, request, pk):
+        comment = self.comment(pk)
+        if comment.author == request.user:
+            raise ValidationError({"detail": "You cannot vote on your own comment."})
+        serializer = VoteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        CommentVote.objects.update_or_create(comment=comment, user=request.user,
+                                             defaults={"value": serializer.validated_data["value"]})
+        return self.answer(comment)
+
+    def delete(self, request, pk):
+        comment = self.comment(pk)
+        CommentVote.objects.filter(comment=comment, user=request.user).delete()
+        return self.answer(comment)
+
+
+class AdminCommentQueueView(generics.ListAPIView):
+    """Comments waiting for a decision, the oldest first."""
+    queryset = Comment.objects.filter(state=workflow.IN_REVIEW).select_related("author", "story")
+    serializer_class = CommentReviewSerializer
+    permission_classes = [IsAdminUser]
+
+
+class AdminCommentReviewView(APIView):
+    """POST approves or rejects a held comment. Rejecting needs a "note"."""
+    permission_classes = [IsAdminUser]
+    action = "approve"
+
+    @transaction.atomic
+    def post(self, request, pk):
+        comment = get_object_or_404(Comment.objects.select_for_update(), pk=pk)
+        try:
+            moderation.move_comment(comment, self.action, workflow.ADMIN, request.user,
+                                    str(request.data.get("note", "")))
+        except workflow.NotAllowed as error:
+            raise ValidationError({"detail": str(error)})
+        return Response(CommentReviewSerializer(comment, context={"request": request}).data)
 
 
 class RecommendationView(APIView):

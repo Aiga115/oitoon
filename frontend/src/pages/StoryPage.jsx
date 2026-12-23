@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import "react-quill-new/dist/quill.snow.css"; // needed so the bigger/smaller sizes display
 import api, { errorText } from "../api";
 import { useAuth } from "../AuthContext";
+import Comments from "../components/Comments";
 import Cover from "../components/Cover";
 import RatingStars from "../components/RatingStars";
 import { formatDate, ratingText } from "../utils";
@@ -157,6 +158,10 @@ export default function StoryPage() {
           />
         </div>
       </div>
+
+      {story.status !== "draft" && (
+        <Comments storyId={id} canWrite={story.state === "public"} />
+      )}
     </div>
   );
 }

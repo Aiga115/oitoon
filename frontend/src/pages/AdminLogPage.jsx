@@ -24,8 +24,11 @@ export default function AdminLogPage() {
           {entries.map((e) => (
             <tr key={e.id}>
               <td>{formatDate(e.created_at)}</td>
-              <td><Link to={`/admin/stories/${e.story}`}>{e.story_title}</Link></td>
-              <td>{e.author_username}</td>
+              <td>
+                <Link to={`/admin/stories/${e.story}`}>{e.story_title}</Link>
+                {e.comment_text && <div>Comment: "{e.comment_text.slice(0, 80)}"</div>}
+              </td>
+              <td>{e.comment_author ?? e.author_username}</td>
               <td>
                 <strong>{headline({ rule: e.winner, facts: e.facts, actions: e.actions, byAi: e.by_ai })}</strong>
                 {e.by_ai && <div>Rule: {ruleName(e.winner)}</div>}

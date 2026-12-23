@@ -48,3 +48,17 @@ class Rule(Node):
     event: str
     condition: Node
     actions: list
+
+
+def facts_in(node):
+    """Every Fact node inside a part of the tree."""
+    if isinstance(node, Fact):
+        yield node
+    elif isinstance(node, Not):
+        yield from facts_in(node.operand)
+    elif isinstance(node, Logic):
+        for part in node.operands:
+            yield from facts_in(part)
+    elif isinstance(node, Compare):
+        yield from facts_in(node.left)
+        yield from facts_in(node.right)

@@ -1,3 +1,4 @@
+import unittest
 from pathlib import Path
 from unittest import TestCase
 
@@ -112,3 +113,13 @@ class EvaluatorTests(TestCase):
 
     def test_parse_alone_does_not_check_meaning(self):
         self.assertEqual(len(parse(rule("story.wrods > 1"))), 1)
+
+
+class EventFactTests(unittest.TestCase):
+    def test_a_rule_reads_only_the_facts_of_its_event(self):
+        for event, fact in (("comment.create", "story.words"), ("comment.create", "reports.count"),
+                            ("story.publish", "comment.words")):
+            with self.assertRaisesRegex(RuleError, f"cannot read {fact}"):
+                load(f"RULE r PRIORITY 1 ON {event} WHEN {fact} > 1 THEN HIDE")
+        load("RULE r PRIORITY 1 ON report.create WHEN reports.count > 1 AND comment.words > 1 THEN HIDE")
+
