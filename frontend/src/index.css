@@ -16,6 +16,14 @@
 * {
   box-sizing: border-box;
 }
+html, body, #root {
+  height: 100%;
+}
+#root {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
 body {
   margin: 0;
   background: var(--bg);
@@ -31,7 +39,6 @@ img {
 }
 main {
   max-width: 1100px;
-  margin: 0 auto;
   padding: 24px 20px 48px;
 }
 h1 {
