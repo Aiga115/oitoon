@@ -11,7 +11,7 @@ const LABELS = {
 };
 
 export default function Comments({ storyId, canWrite }) {
-  const { user, admin } = useAuth();
+  const { user, admin, can } = useAuth();
   const [comments, setComments] = useState([]);
   const [text, setText] = useState("");
   const [editing, setEditing] = useState(null); // { id, text }
@@ -89,7 +89,7 @@ export default function Comments({ storyId, canWrite }) {
               {[[1, "👍", "Like", c.likes], [-1, "👎", "Dislike", c.dislikes]].map(([value, icon, label, count]) => (
                 <button key={value} className={c.my_vote === value ? "vote chosen" : "vote"}
                   aria-label={label} aria-pressed={c.my_vote === value} title={label}
-                  disabled={!user || user === c.author_username} onClick={() => vote(c, value)}>
+                  disabled={!can("comment.vote") || user === c.author_username} onClick={() => vote(c, value)}>
                   {icon} {count}
                 </button>
               ))}
@@ -97,13 +97,13 @@ export default function Comments({ storyId, canWrite }) {
           )}
           {editing?.id !== c.id && (
             <p>
-              {user === c.author_username && c.state !== "rejected" && (
+              {user === c.author_username && can("comment.write") && c.state !== "rejected" && (
                 <button className="secondary" onClick={() => setEditing({ id: c.id, text: c.text })}>Edit</button>
               )}{" "}
-              {(user === c.author_username || (admin && !user)) && (
+              {(user === c.author_username || (admin && !user && can("comment.delete_any"))) && (
                 <button className="secondary" onClick={() => remove(c.id)}>Delete</button>
               )}
-              {user && user !== c.author_username && c.state === "public" && (
+              {can("comment.report") && user !== c.author_username && c.state === "public" && (
                 reported.includes(c.id)
                   ? <span>Thank you for the report.</span>
                   : <button className="secondary" onClick={() => report(c.id)}>Report</button>
@@ -113,7 +113,7 @@ export default function Comments({ storyId, canWrite }) {
         </article>
       ))}
       {error && <p className="error">{error}</p>}
-      {canWrite && user && (
+      {canWrite && can("comment.write") && (
         <div>
           <textarea rows="3" maxLength="2000" placeholder="Write a comment" value={text}
             onChange={(e) => setText(e.target.value)} />

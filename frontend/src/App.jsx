@@ -16,6 +16,7 @@ import AdminStoryEditPage from "./pages/AdminStoryEditPage";
 import AdminLogPage from "./pages/AdminLogPage";
 import AdminReviewPage from "./pages/AdminReviewPage";
 import AdminRulesPage from "./pages/AdminRulesPage";
+import AdminRolesPage from "./pages/AdminRolesPage";
 import MyStoriesPage from "./pages/MyStoriesPage";
 import FollowingPage from "./pages/FollowingPage";
 import ProfilePage from "./pages/ProfilePage";
@@ -122,6 +123,15 @@ export default function App() {
             element={
               <ProtectedRoute role="admin">
                 <AdminLogPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/admin/roles"
+            element={
+              <ProtectedRoute role="admin">
+                <AdminRolesPage />
               </ProtectedRoute>
             }
           />

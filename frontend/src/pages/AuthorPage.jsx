@@ -11,7 +11,7 @@ export default function AuthorPage() {
   const [author, setAuthor] = useState(null);
   const [error, setError] = useState("");
   const [followError, setFollowError] = useState("");
-  const { user } = useAuth();
+  const { user, can } = useAuth();
 
   useEffect(() => {
     api
@@ -39,7 +39,7 @@ export default function AuthorPage() {
       <AuthorCard author={author}>
         <p className="meta">Member since {formatDate(author.date_joined)}</p>
         {user === author.username && <Link className="button" to="/profile">Edit profile</Link>}
-        {user && user !== author.username && (
+        {can("author.follow") && user !== author.username && (
           <button className={author.following ? "secondary" : ""} onClick={toggleFollow}>
             {author.following ? "Unfollow" : "Follow"}
           </button>

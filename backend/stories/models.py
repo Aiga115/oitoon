@@ -197,6 +197,22 @@ class Notification(models.Model):
         ordering = ["-created_at", "-id"]
 
 
+class Role(models.Model):
+    """A named set of permissions. See stories/rbac.py."""
+    name = models.CharField(max_length=30, unique=True)
+    staff = models.BooleanField(default=False)  # for staff accounts (the admin login)
+    permissions = models.JSONField(default=list)
+    builtin = models.BooleanField(default=False)  # cannot be renamed or deleted
+
+    class Meta:
+        ordering = ["staff", "id"]
+
+
+class UserRole(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="user_role")
+    role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name="assigned")
+
+
 class AiScore(models.Model):
     """A saved answer of the AI check, so the same text is never sent twice."""
     key = models.CharField(max_length=64, unique=True)  # fingerprint of model + text

@@ -4,7 +4,7 @@ import api from "../api";
 import { useAuth } from "../AuthContext";
 
 export default function Navbar() {
-  const { user, admin, logoutUser, logoutAdmin } = useAuth();
+  const { user, admin, can, logoutUser, logoutAdmin } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [unread, setUnread] = useState(0);
@@ -23,16 +23,17 @@ export default function Navbar() {
   return (
     <nav className="navbar">
       <Link to="/">Home</Link>
-      {user && <Link to="/write">Write</Link>}
+      {user && can("story.write") && <Link to="/write">Write</Link>}
       {user && <Link to="/my-stories">My stories</Link>}
       {user && <Link to="/recommended">Recommended</Link>}
       {user && <Link to="/following">Following</Link>}
       {user && <Link to="/notifications">Notifications{unread > 0 && ` (${unread})`}</Link>}
-      {admin && <Link to="/admin/users">Users</Link>}
-      {admin && <Link to="/admin/stories">Stories</Link>}
-      {admin && <Link to="/admin/reviews">Review</Link>}
-      {admin && <Link to="/admin/rules">Rules</Link>}
-      {admin && <Link to="/admin/log">Rule log</Link>}
+      {admin && can("user.manage") && <Link to="/admin/users">Users</Link>}
+      {admin && can("story.manage") && <Link to="/admin/stories">Stories</Link>}
+      {admin && can("review.decide") && <Link to="/admin/reviews">Review</Link>}
+      {admin && can("policy.edit") && <Link to="/admin/rules">Rules</Link>}
+      {admin && can("log.view") && <Link to="/admin/log">Rule log</Link>}
+      {admin && can("role.manage") && <Link to="/admin/roles">Roles</Link>}
       <span className="spacer" />
       {user && <Link to={`/authors/${user}`}>{user}</Link>}
       {user && (

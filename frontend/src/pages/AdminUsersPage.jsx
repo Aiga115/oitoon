@@ -5,13 +5,28 @@ import { useAuth } from "../AuthContext";
 import { formatDate } from "../utils";
 
 export default function AdminUsersPage() {
-  const { admin } = useAuth();
+  const { admin, can } = useAuth();
   const [users, setUsers] = useState([]);
   const [error, setError] = useState("");
+  const [roles, setRoles] = useState([]);
 
   useEffect(() => {
     api.get("/admin/users/").then((res) => setUsers(res.data)).catch((err) => setError(errorText(err)));
   }, []);
+
+  useEffect(() => {
+    if (can("role.manage")) api.get("/admin/roles/").then((res) => setRoles(res.data)).catch(() => {});
+  }, [can("role.manage")]);
+
+  async function changeRole(u, id) {
+    try {
+      const res = await api.put(`/admin/users/${u.id}/role/`, { role: id });
+      setUsers((all) => all.map((x) => (x.id === u.id ? res.data : x)));
+      setError("");
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
 
   async function remove(u) {
     if (!window.confirm(`Delete ${u.username} and all their stories and ratings?`)) return;
@@ -30,13 +45,22 @@ export default function AdminUsersPage() {
       {error && <p className="error">{error}</p>}
       <table>
         <thead>
-          <tr><th>ID</th><th>Username</th><th>Staff</th><th>Superuser</th><th>Joined</th><th>Stories</th><th>Ratings</th><th></th></tr>
+          <tr><th>ID</th><th>Username</th><th>Role</th><th>Staff</th><th>Superuser</th><th>Joined</th><th>Stories</th><th>Ratings</th><th></th></tr>
         </thead>
         <tbody>
           {users.map((u) => (
             <tr key={u.id}>
               <td>{u.id}</td>
               <td><Link to={`/admin/users/${u.id}`}>{u.username}</Link></td>
+              <td>
+                {roles.length > 0 && !u.is_superuser && u.username !== admin ? (
+                  <select aria-label={`Role of ${u.username}`}
+                    value={roles.find((r) => r.name === u.role)?.id ?? ""}
+                    onChange={(e) => changeRole(u, e.target.value)}>
+                    {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  </select>
+                ) : u.role}
+              </td>
               <td>{u.is_staff ? "Yes" : "No"}</td>
               <td>{u.is_superuser ? "Yes" : "No"}</td>
               <td>{formatDate(u.date_joined)}</td>
