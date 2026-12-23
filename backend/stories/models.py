@@ -92,6 +92,19 @@ class PolicyRule(models.Model):
         return self.name
 
 
+class RuleVersion(models.Model):
+    """What a rule said before and after each change."""
+    rule = models.ForeignKey(PolicyRule, on_delete=models.CASCADE, related_name="versions")
+    number = models.PositiveIntegerField()
+    text = models.TextField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-number"]
+        constraints = [models.UniqueConstraint(fields=["rule", "number"], name="one_number_per_rule")]
+
+
 class PolicyDecision(models.Model):
     """The log: why a story was held or hidden, and what an admin decided later."""
     story = models.ForeignKey(Story, on_delete=models.CASCADE, related_name="decisions")

@@ -47,6 +47,8 @@ urlpatterns = [
     path("settings/", views.SettingsView.as_view()),
     path("admin/settings/", views.AdminSettingsView.as_view()),
     path("admin/settings/log/", views.AdminSettingLogView.as_view()),
+    path("admin/rules/test/", views.AdminRuleTestView.as_view()),
+    path("admin/rules/<int:pk>/versions/", views.AdminRuleVersionsView.as_view()),
     path("admin/genres/", views.AdminGenreListView.as_view()),
     path("admin/genres/<int:pk>/", views.AdminGenreDetailView.as_view()),
     path("recommendations/", views.RecommendationView.as_view()),

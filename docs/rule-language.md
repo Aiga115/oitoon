@@ -139,3 +139,13 @@ report a comment once. After an admin approves it, only newer reports are counte
 
 Readers can also give a comment a thumbs up or down (one each, not on their own comment). The counts
 are only shown; no rule reads them yet.
+
+## Test run and history
+
+**Test** on the Rules page tries the text in the box on the newest 500 published stories (or public
+comments). It shows which would match and whether a stronger rule would decide instead. Nothing is
+saved or changed, and nothing is sent to the AI service: only saved scores are used. The account age
+and story count are as they were when the text was posted; the average rating is today's.
+
+Every saved change of a rule's text is kept as a version with who and when. To go back, put an old
+version in the box and save it. Deleting a rule deletes its history.

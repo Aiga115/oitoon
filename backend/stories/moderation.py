@@ -24,27 +24,32 @@ def count_words(content):
     return len(html.unescape(nh3.clean(spaced, tags=set())).split())
 
 
-def author_facts(author, story=None):
-    """Facts about a person. The story being checked is not counted."""
+def author_facts(author, story=None, at=None):
+    """Facts about a person. The story being checked is not counted.
+
+    at: look at it as it was then (used by the test run); None means now.
+    """
     skip = story.pk if story else None
     earlier = Story.objects.public().filter(author=author).exclude(pk=skip)
     ratings = Rating.objects.filter(story__author=author).exclude(story_id=skip)
+    if at:
+        earlier = earlier.filter(created_at__lt=at)
     return {
         "author.story_count": earlier.count(),
-        "author.account_age_days": (timezone.now() - author.date_joined).days,
+        "author.account_age_days": ((at or timezone.now()) - author.date_joined).days,
         "author.average_rating": ratings.aggregate(avg=Avg("value"))["avg"],
     }
 
 
-def facts_for(story):
+def facts_for(story, at=None):
     return {
         "story.words": count_words(story.content),
         "story.genres": [genre.name for genre in story.genres.all()],
-        **author_facts(story.author, story),
+        **author_facts(story.author, story, at),
     }
 
 
-def comment_facts(comment):
+def comment_facts(comment, at=None):
     approved = comment.events.filter(action="approve").last()
     reports = CommentReport.objects.filter(comment=comment)
     if approved:  # an admin has seen the older reports
@@ -52,7 +57,7 @@ def comment_facts(comment):
     return {
         "comment.words": len(comment.text.split()),
         "reports.count": reports.count(),
-        **author_facts(comment.author),
+        **author_facts(comment.author, at=at),
     }
 
 

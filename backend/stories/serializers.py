@@ -10,7 +10,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from policy import RuleError, split
 
-from .models import SettingChange, Role, Profile, Comment, CommentEvent, Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
+from .models import RuleVersion, SettingChange, Role, Profile, Comment, CommentEvent, Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
 from . import config
 from .moderation import rule_uses_ai
 from .rbac import LOCKED, PERMISSIONS, permissions_of, role_of, role_permissions, side
@@ -278,6 +278,14 @@ class PolicyRuleSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"text": f"There is already a rule called {name}."})
         attrs["name"] = name
         return attrs
+
+
+class RuleVersionSerializer(serializers.ModelSerializer):
+    actor = serializers.CharField(source="actor.username", read_only=True, default=None)
+
+    class Meta:
+        model = RuleVersion
+        fields = ["id", "number", "text", "actor", "created_at"]
 
 
 class PolicyDecisionSerializer(serializers.ModelSerializer):

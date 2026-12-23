@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
 import ai
-from .models import Genre, PolicyRule, Role, AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import Comment, PolicyDecision, RuleVersion, Genre, PolicyRule, Role, AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
 import io
 import tempfile
 from unittest.mock import patch
@@ -1043,4 +1043,62 @@ class SettingsTests(BaseTest):
         r = self.client.patch(url, {"name": "Cowboys"})
         self.assertEqual(r.status_code, 400)
         self.assertIn("w", r.data["detail"])
+
+
+class DryRunAndVersionTests(BaseTest):
+    URL = "/api/admin/rules/test/"
+
+    def rule(self, condition, action="HIDE", name="t", priority=5, event="story.publish"):
+        return f"RULE {name} PRIORITY {priority} ON {event}\nWHEN {condition}\nTHEN {action}"
+
+    def setUp(self):
+        super().setUp()
+        PolicyRule.objects.all().delete()
+        self.login_as(self.admin)
+
+    def test_it_shows_matches_and_changes_nothing(self):
+        r = self.client.post(self.URL, {"text": self.rule("story.words >= 0")})
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["matched"], r.data["checked"])
+        self.assertGreater(r.data["matched"], 0)
+        self.story.refresh_from_db()
+        self.assertEqual(self.story.state, "public")
+        self.assertFalse(PolicyDecision.objects.exists())
+        self.assertFalse(PolicyRule.objects.exists())
+
+    def test_it_says_when_a_stronger_rule_would_decide(self):
+        PolicyRule.objects.create(name="strong", text=self.rule("story.words >= 0", name="strong", priority=9))
+        r = self.client.post(self.URL, {"text": self.rule("story.words >= 0", "HOLD_FOR_REVIEW")})
+        self.assertEqual(r.data["overruled"], r.data["matched"])
+        self.assertEqual(r.data["matches"][0]["decided_by"], "strong")
+
+    def test_comments_can_be_tried_and_mistakes_are_refused(self):
+        Comment.objects.create(story=self.story, author=self.ben, text="one two three")
+        r = self.client.post(self.URL, {"text": self.rule("comment.words > 2", event="comment.create")})
+        self.assertEqual((r.data["checked"], r.data["matched"]), (1, 1))
+        self.assertEqual(self.client.post(self.URL, {"text": "nonsense"}).status_code, 400)
+        self.login_as(self.ben)
+        self.assertEqual(self.client.post(self.URL, {"text": "x"}).status_code, 403)
+
+    def test_the_ai_is_not_called(self):
+        with self.settings(AI_PROVIDER="fake"), patch("ai.FakeProvider.rate") as rate:
+            r = self.client.post(self.URL, {"text": self.rule("ai.toxicity > 0.5")})
+        rate.assert_not_called()
+        self.assertEqual(r.data["not_rated"], r.data["checked"])
+
+    def test_every_change_keeps_a_version(self):
+        first = self.rule("story.words < 1")
+        r = self.client.post("/api/admin/rules/", {"text": first})
+        url = f"/api/admin/rules/{r.data['id']}/"
+        second = self.rule("story.words < 2")
+        self.client.patch(url, {"text": second})
+        self.client.patch(url, {"is_active": False})  # no new text, no new version
+        versions = self.client.get(url + "versions/").data
+        self.assertEqual([(v["number"], v["text"]) for v in versions], [(2, second), (1, first)])
+
+    def test_a_rule_from_before_keeps_its_old_text(self):
+        old = self.rule("story.words < 1")
+        rule = PolicyRule.objects.create(name="t", text=old)
+        self.client.patch(f"/api/admin/rules/{rule.pk}/", {"text": self.rule("story.words < 2")})
+        self.assertEqual(RuleVersion.objects.get(rule=rule, number=1).text, old)
 

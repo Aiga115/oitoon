@@ -10,20 +10,21 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework.permissions import AllowAny, IsAuthenticated
-from policy import workflow
+from policy import load, workflow
 from policy.vocabulary import ACTIONS, EVENTS, FACTS
 
 from . import config, moderation, notify, recommender
 
+from .dryrun import dry_run
 from .permissions import IsNormalUser
 from .rbac import PERMISSIONS, author_can, can, permissions_of, role_of, role_permissions
-from .models import Setting, SettingChange, Role, UserRole, Profile, Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import RuleVersion, Setting, SettingChange, Role, UserRole, Profile, Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
 from .serializers import (AdminStorySerializer, AdminTokenSerializer, AdminUserSerializer,
                           GenreSerializer, PolicyDecisionSerializer, PolicyRuleSerializer, RatingSerializer, RegisterSerializer,
                           StorySerializer, UserTokenSerializer,
                           ReviewSerializer, CommentSerializer, CommentReviewSerializer,
                           VoteSerializer, ProfileSerializer, RoleSerializer,
-                          AdminGenreSerializer, SettingChangeSerializer)
+                          AdminGenreSerializer, SettingChangeSerializer, RuleVersionSerializer)
 
 class GenreListView(generics.ListAPIView):
     queryset = Genre.objects.all()
@@ -312,16 +313,55 @@ class AdminReviewQueueView(generics.ListAPIView):
         return waiting.select_related("author").order_by("updated_at")
 
 
+def keep_version(rule, actor=None):
+    """Add the rule's text to its history, unless it is already the newest entry."""
+    newest = rule.versions.first()
+    if not newest or newest.text != rule.text:
+        RuleVersion.objects.create(rule=rule, number=newest.number + 1 if newest else 1,
+                                   text=rule.text, actor=actor)
+
+
 class AdminRuleListView(generics.ListCreateAPIView):
     queryset = PolicyRule.objects.all()
     serializer_class = PolicyRuleSerializer
     permission_classes = [can("policy.edit")]
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        keep_version(serializer.save(), self.request.user)
 
 
 class AdminRuleDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = PolicyRule.objects.all()
     serializer_class = PolicyRuleSerializer
     permission_classes = [can("policy.edit")]
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        keep_version(serializer.instance)  # a rule from before there was a history
+        keep_version(serializer.save(), self.request.user)
+
+
+class AdminRuleVersionsView(generics.ListAPIView):
+    serializer_class = RuleVersionSerializer
+    permission_classes = [can("policy.edit")]
+
+    def get_queryset(self):
+        rule = get_object_or_404(PolicyRule, pk=self.kwargs["pk"])
+        return rule.versions.select_related("actor")
+
+
+class AdminRuleTestView(APIView):
+    """POST tries a rule text on published stories or comments. Nothing is saved or changed."""
+    permission_classes = [can("policy.edit")]
+
+    def post(self, request):
+        rule_id = str(request.data.get("id", ""))
+        saved = PolicyRule.objects.filter(pk=rule_id).first() if rule_id.isdigit() else None
+        serializer = PolicyRuleSerializer(saved, data={"text": request.data.get("text", "")})
+        serializer.is_valid(raise_exception=True)
+        rule = load(serializer.validated_data["text"])[0]
+        return Response(dry_run(rule, replaces=saved.name if saved else None))
 
 
 class AdminRuleCheckView(APIView):
