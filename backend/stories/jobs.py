@@ -57,6 +57,7 @@ def check_comment(comment):
     """A comment was written or changed."""
     if not (moderation.ai_provider() and moderation.rules_need_ai(["comment.create"])):
         moderation.check_comment(comment, "comment.create")
+        notify.reply(comment)
         return
     if comment.state == workflow.PUBLIC:  # nobody else sees it until it is checked
         comment.state = "checking"
@@ -172,6 +173,7 @@ def settle_comment(pk, checked_text, facts):
         comment.state = workflow.PUBLIC
         comment.save(update_fields=["state"])
     moderation.check_comment(comment, "comment.create", facts)
+    notify.reply(comment)
 
 
 def give_up(job):

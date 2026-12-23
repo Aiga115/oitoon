@@ -159,6 +159,7 @@ def move_comment(comment, action, role, actor=None, note=""):
                                 to_state=comment.state, actor=actor, note=note.strip()[:500])
     notify.moderation(comment.author, comment.story, f'Your comment on "{comment.story.title}"',
                       action, actor, note)
+    notify.reply(comment)  # an approval can be the first time it is public
     if action in ("approve", "reject"):
         comment.decisions.filter(outcome="").update(
             outcome="approved" if action == "approve" else "rejected",

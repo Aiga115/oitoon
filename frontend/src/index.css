@@ -480,6 +480,7 @@ legend {
 .why dt, .why dd { display: inline; margin: 0; }
 .comments { margin-top: 32px; }
 .comment { border-top: 1px solid var(--line); padding: 10px 0; }
+.comment.reply { margin-left: 32px; border-left: 2px solid var(--line); padding-left: 12px; }
 .comment-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .comments textarea { display: block; box-sizing: border-box; width: min(560px, 100%); margin-bottom: 8px;
   font-family: var(--mono); font-size: 0.9rem; padding: 12px; border: 1px solid var(--line); }

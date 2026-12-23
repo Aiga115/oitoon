@@ -347,6 +347,7 @@ class ReviewSerializer(StorySerializer):
 class CommentSerializer(serializers.ModelSerializer):
     author_username = serializers.CharField(source="author.username", read_only=True)
     text = serializers.CharField()  # how long it may be is a setting, checked below
+    reply_to_username = serializers.CharField(source="answered.author.username", read_only=True, default=None)
     note = serializers.SerializerMethodField()
     likes = serializers.SerializerMethodField()
     dislikes = serializers.SerializerMethodField()
@@ -354,9 +355,9 @@ class CommentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Comment
-        fields = ["id", "story", "author_username", "text", "state", "note", "created_at",
+        fields = ["id", "story", "parent", "reply_to_username", "author_username", "text", "state", "note", "created_at",
                   "likes", "dislikes", "my_vote"]
-        read_only_fields = ["story", "state"]
+        read_only_fields = ["story", "parent", "state"]
 
     def validate_text(self, text):
         limit = config.get("comment.max_length")

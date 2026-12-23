@@ -133,6 +133,11 @@ class Comment(models.Model):
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="comments")
     text = models.TextField(max_length=2000)
     state = models.CharField(max_length=10, default="public")  # public, in_review, rejected, hidden
+    # Replies are one level deep: parent is the comment they are shown under,
+    # answered is the one actually replied to (the parent, or another reply under it).
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="replies")
+    answered = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    announced = models.BooleanField(default=False)  # the answered person has been told
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
