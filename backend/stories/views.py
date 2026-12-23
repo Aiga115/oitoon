@@ -5,24 +5,24 @@ from django.db import transaction
 from django.db.models import Avg, Count, F, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
-from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import AllowAny
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
-from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from policy import workflow
 from policy.vocabulary import ACTIONS, EVENTS, FACTS
 
 from . import moderation, notify, recommender
 
-from .permissions import IsAuthorOrReadOnly, IsNormalUser
-from .models import Profile, Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .permissions import IsNormalUser
+from .rbac import PERMISSIONS, author_can, can, permissions_of, role_of, role_permissions
+from .models import Role, UserRole, Profile, Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
 from .serializers import (AdminStorySerializer, AdminTokenSerializer, AdminUserSerializer,
                           GenreSerializer, PolicyDecisionSerializer, PolicyRuleSerializer, RatingSerializer, RegisterSerializer,
                           StorySerializer, UserTokenSerializer,
                           ReviewSerializer, CommentSerializer, CommentReviewSerializer,
-                          VoteSerializer, ProfileSerializer)
+                          VoteSerializer, ProfileSerializer, RoleSerializer)
 
 class GenreListView(generics.ListAPIView):
     queryset = Genre.objects.all()
@@ -44,7 +44,7 @@ class AdminTokenView(TokenObtainPairView):
 
 class StoryListCreateView(generics.ListCreateAPIView):
     serializer_class = StorySerializer
-    permission_classes = [IsAuthorOrReadOnly]
+    permission_classes = [author_can("story.write")]
 
     def get_queryset(self):
         params = self.request.query_params
@@ -83,7 +83,7 @@ class StoryListCreateView(generics.ListCreateAPIView):
 
 class StoryDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = StorySerializer
-    permission_classes = [IsAuthorOrReadOnly]
+    permission_classes = [author_can("story.write")]
     http_method_names = ["get", "put", "delete", "head", "options"]   # matches the API contract
     
     def get_queryset(self):
@@ -156,7 +156,7 @@ class MyProfileView(generics.RetrieveUpdateAPIView):
 
 class FollowView(APIView):
     """PUT follows an author, DELETE stops."""
-    permission_classes = [IsNormalUser]
+    permission_classes = [can("author.follow")]
 
     def author(self, username):
         return get_object_or_404(User, username=username, is_staff=False)
@@ -203,7 +203,7 @@ class NotificationListView(APIView):
 
 
 class RatingView(APIView):
-    permission_classes = [IsNormalUser]
+    permission_classes = [can("story.rate")]
 
     def put(self, request, pk):
         story = get_object_or_404(Story.objects.public(), pk=pk)
@@ -227,13 +227,13 @@ class RatingView(APIView):
 class AdminUserListView(generics.ListAPIView):
     queryset = User.objects.order_by("id")
     serializer_class = AdminUserSerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("user.manage")]
 
 
 class AdminUserDetailView(generics.RetrieveDestroyAPIView):
     queryset = User.objects.all()
     serializer_class = AdminUserSerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("user.manage")]
 
     def destroy(self, request, *args, **kwargs):
         target = self.get_object()
@@ -243,6 +243,9 @@ class AdminUserDetailView(generics.RetrieveDestroyAPIView):
         if target.is_superuser:
             return Response({"detail": "You cannot delete a superuser."},
                             status=status.HTTP_403_FORBIDDEN)
+        if target.is_staff and not permissions_of(target) <= permissions_of(request.user):
+            return Response({"detail": "This account has more permissions than you."},
+                            status=status.HTTP_403_FORBIDDEN)
         # Sprint 6: clear the recommender cache here (their ratings disappear)
         return super().destroy(request, *args, **kwargs)
 
@@ -250,13 +253,13 @@ class AdminUserDetailView(generics.RetrieveDestroyAPIView):
 class AdminStoryListView(generics.ListAPIView):
     queryset = Story.objects.select_related("author").order_by("-created_at")
     serializer_class = AdminStorySerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("story.manage")]
 
 
 class AdminStoryDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Story.objects.select_related("author")
     serializer_class = AdminStorySerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("story.manage")]
 
     @transaction.atomic
     def perform_update(self, serializer):
@@ -275,7 +278,7 @@ def move_or_400(story, action, role, request):
 
 class AdminStoryReviewView(APIView):
     """POST approves or rejects a story that is waiting for review. Rejecting needs a "note"."""
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("review.decide")]
     action = "approve"
 
     @transaction.atomic
@@ -287,7 +290,7 @@ class AdminStoryReviewView(APIView):
 
 class ResubmitView(APIView):
     """POST: the author sends a rejected story back to review."""
-    permission_classes = [IsNormalUser]
+    permission_classes = [can("story.write")]
 
     @transaction.atomic
     def post(self, request, pk):
@@ -301,7 +304,7 @@ class ResubmitView(APIView):
 class AdminReviewQueueView(generics.ListAPIView):
     """Stories waiting for a decision, the oldest first."""
     serializer_class = ReviewSerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("review.decide")]
 
     def get_queryset(self):
         waiting = Story.objects.filter(in_review=True, is_published=True).exclude(status=Story.DRAFT)
@@ -311,18 +314,18 @@ class AdminReviewQueueView(generics.ListAPIView):
 class AdminRuleListView(generics.ListCreateAPIView):
     queryset = PolicyRule.objects.all()
     serializer_class = PolicyRuleSerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("policy.edit")]
 
 
 class AdminRuleDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = PolicyRule.objects.all()
     serializer_class = PolicyRuleSerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("policy.edit")]
 
 
 class AdminRuleCheckView(APIView):
     """POST checks a rule text without saving it. Send "id" when editing a saved rule."""
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("policy.edit")]
 
     def post(self, request):
         rule_id = str(request.data.get("id", ""))
@@ -334,7 +337,7 @@ class AdminRuleCheckView(APIView):
 
 class AdminRuleWordsView(APIView):
     """The words a rule may use, so the page never has its own copy of the list."""
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("policy.edit")]
 
     def get(self, request):
         return Response({"events": sorted(EVENTS), "facts": FACTS, "actions": list(ACTIONS)})
@@ -343,7 +346,7 @@ class AdminRuleWordsView(APIView):
 class AdminDecisionListView(generics.ListAPIView):
     """The log, newest first."""
     serializer_class = PolicyDecisionSerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("log.view")]
 
     def get_queryset(self):
         return PolicyDecision.objects.select_related("story__author", "comment__author", "reviewed_by")[:100]
@@ -352,7 +355,7 @@ class AdminDecisionListView(generics.ListAPIView):
 class CommentListView(generics.ListCreateAPIView):
     """The comments of one story. Writers also see their own held or hidden comments."""
     serializer_class = CommentSerializer
-    permission_classes = [IsAuthorOrReadOnly]
+    permission_classes = [author_can("comment.write")]
 
     def story(self):
         visible = Q(is_published=True, in_review=False) & ~Q(status="draft")
@@ -394,6 +397,8 @@ class CommentDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
             self.permission_denied(request, message="This is not your comment.")
 
     def perform_update(self, serializer):
+        if "comment.write" not in permissions_of(self.request.user):
+            raise PermissionDenied("Your role does not allow writing comments.")
         if serializer.instance.state == workflow.REJECTED:
             raise ValidationError({"detail": "A rejected comment cannot be edited. Delete it and write a new one."})
         ai_facts = moderation.ai_facts("", as_html(serializer.validated_data["text"]), ["comment.create"])
@@ -405,12 +410,12 @@ class CommentDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
 class AdminCommentDetailView(generics.DestroyAPIView):
     """An admin may delete any comment."""
     queryset = Comment.objects.all()
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("comment.delete_any")]
 
 
 class CommentReportView(APIView):
     """One report for each reader. The report.create rules decide what happens."""
-    permission_classes = [IsNormalUser]
+    permission_classes = [can("comment.report")]
 
     def post(self, request, pk):
         comment = get_object_or_404(Comment.objects.filter(state=workflow.PUBLIC), pk=pk)
@@ -425,7 +430,7 @@ class CommentReportView(APIView):
 
 class CommentVoteView(APIView):
     """PUT gives a thumbs up or down (or changes it), DELETE takes it back."""
-    permission_classes = [IsNormalUser]
+    permission_classes = [can("comment.vote")]
 
     def comment(self, pk):
         return get_object_or_404(Comment.objects.filter(state=workflow.PUBLIC), pk=pk)
@@ -453,12 +458,12 @@ class AdminCommentQueueView(generics.ListAPIView):
     """Comments waiting for a decision, the oldest first."""
     queryset = Comment.objects.filter(state=workflow.IN_REVIEW).select_related("author", "story")
     serializer_class = CommentReviewSerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("review.decide")]
 
 
 class AdminCommentReviewView(APIView):
     """POST approves or rejects a held comment. Rejecting needs a "note"."""
-    permission_classes = [IsAdminUser]
+    permission_classes = [can("review.decide")]
     action = "approve"
 
     @transaction.atomic
@@ -470,6 +475,73 @@ class AdminCommentReviewView(APIView):
         except workflow.NotAllowed as error:
             raise ValidationError({"detail": str(error)})
         return Response(CommentReviewSerializer(comment, context={"request": request}).data)
+
+
+class MeView(APIView):
+    """Your role and what it allows. The pages use it to hide what you cannot do."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response({"role": role_of(request.user).name,
+                         "permissions": sorted(permissions_of(request.user))})
+
+
+class AdminPermissionListView(APIView):
+    permission_classes = [can("role.manage")]
+
+    def get(self, request):
+        return Response([{"code": code, "label": label, "staff": staff}
+                         for code, (label, staff) in PERMISSIONS.items()])
+
+
+class AdminRoleListView(generics.ListCreateAPIView):
+    queryset = Role.objects.all()
+    serializer_class = RoleSerializer
+    permission_classes = [can("role.manage")]
+
+
+class AdminRoleDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
+    queryset = Role.objects.all()
+    serializer_class = RoleSerializer
+    permission_classes = [can("role.manage")]
+
+    def perform_destroy(self, role):
+        if role.builtin:
+            raise ValidationError({"detail": "A built-in role cannot be deleted."})
+        if role.assigned.exists():
+            raise ValidationError({"detail": "People still have this role. Give them another one first."})
+        role.delete()
+
+
+class AdminUserRoleView(APIView):
+    """PUT {"role": id} gives a person a role."""
+    permission_classes = [can("role.manage")]
+
+    def refuse(self, message):
+        raise ValidationError({"detail": message})
+
+    @transaction.atomic
+    def put(self, request, pk):
+        target = get_object_or_404(User.objects.select_for_update(), pk=pk)
+        wanted = str(request.data.get("role", ""))
+        role = Role.objects.filter(pk=wanted).first() if wanted.isdigit() else None
+        mine = permissions_of(request.user)
+        if role is None:
+            self.refuse("Choose a role.")
+        if target == request.user:
+            self.refuse("You cannot change your own role.")
+        if target.is_superuser:
+            self.refuse("The role of a superuser cannot be changed.")
+        if target.is_staff and not permissions_of(target) <= mine:
+            self.refuse("This account has more permissions than you.")
+        if role.staff and not role_permissions(role) <= mine:
+            self.refuse("You cannot give permissions that you do not have.")
+        if role.staff and not target.is_staff and (target.stories.exists() or target.comments.exists()):
+            self.refuse("Staff accounts cannot be authors. Use an account without stories or comments.")
+        target.is_staff = role.staff
+        target.save(update_fields=["is_staff"])
+        UserRole.objects.update_or_create(user=target, defaults={"role": role})
+        return Response(AdminUserSerializer(target).data)
 
 
 class RecommendationView(APIView):

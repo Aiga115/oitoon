@@ -10,7 +10,7 @@ import { formatDate, ratingText } from "../utils";
 
 export default function StoryPage() {
   const { id } = useParams();
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const navigate = useNavigate();
   const [story, setStory] = useState(null);
   const [error, setError] = useState("");
@@ -136,7 +136,7 @@ export default function StoryPage() {
               </button>
             </>
           )}
-          {user && !isOwner && (
+          {can("story.rate") && !isOwner && (
             <>
               <span>Your rating</span>
               <RatingStars value={story.my_rating} onRate={rate} />

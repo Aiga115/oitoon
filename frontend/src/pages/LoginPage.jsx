@@ -15,8 +15,8 @@ export default function LoginPage({ isAdmin = false }) {
     setError("");
     try {
       if (isAdmin) {
-        await loginAdmin(username, password);
-        navigate("/admin/users");
+        const allowed = await loginAdmin(username, password);
+        navigate(allowed.includes("user.manage") ? "/admin/users" : "/admin/reviews");
       } else {
         await loginUser(username, password);
         navigate("/");

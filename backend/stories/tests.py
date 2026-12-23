@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
 import ai
-from .models import AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import Role, AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
 import io
 import tempfile
 from unittest.mock import patch
@@ -909,4 +909,88 @@ class FollowTests(BaseTest):
         self.assertEqual(self.client.post("/api/notifications/").status_code, 204)
         self.assertEqual(self.client.get("/api/notifications/").data["unread"], 0)
         self.assertEqual(Notification.objects.filter(user=self.ben).count(), 0)
+
+
+class RoleTests(BaseTest):
+    def role(self, name):
+        return Role.objects.get(name=name)
+
+    def give(self, user, name, by=None):
+        self.login_as(by or self.admin)
+        return self.client.put(f"/api/admin/users/{user.pk}/role/", {"role": self.role(name).pk})
+
+    def moderator(self):
+        person = User.objects.create_user("mia", password="secret1234")
+        self.assertEqual(self.give(person, "moderator").status_code, 200)
+        person.refresh_from_db()
+        return person
+
+    def test_a_moderator_reviews_but_cannot_change_rules_users_or_roles(self):
+        mia = self.moderator()
+        self.assertTrue(mia.is_staff)
+        self.login_as(mia)
+        self.assertEqual(self.client.get("/api/admin/reviews/").status_code, 200)
+        self.assertEqual(self.client.get("/api/admin/decisions/").status_code, 200)
+        for url in ("/api/admin/rules/", "/api/admin/users/", "/api/admin/roles/"):
+            self.assertEqual(self.client.get(url).status_code, 403, url)
+
+    def test_a_reader_cannot_write_stories_but_can_comment(self):
+        self.assertEqual(self.give(self.ben, "reader").status_code, 200)
+        self.login_as(self.ben)
+        story = {"title": "t", "content": "<p>x</p>"}
+        self.assertEqual(self.client.post("/api/stories/", story).status_code, 403)
+        r = self.client.post(f"/api/stories/{self.story.pk}/comments/", {"text": "hi"})
+        self.assertEqual(r.status_code, 201)
+
+    def test_changing_a_role_changes_what_its_people_can_do(self):
+        author = self.role("author")
+        self.login_as(self.admin)
+        keep = [p for p in author.permissions if p != "story.rate"]
+        r = self.client.put(f"/api/admin/roles/{author.pk}/",
+                            {"name": "author", "permissions": keep}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.login_as(self.ben)
+        r = self.client.put(f"/api/stories/{self.story.pk}/rating/", {"value": 5})
+        self.assertEqual(r.status_code, 403)
+        self.assertNotIn("story.rate", self.client.get("/api/me/").data["permissions"])
+
+    def test_nobody_can_give_more_than_they_have(self):
+        self.login_as(self.admin)
+        r = self.client.post("/api/admin/roles/", {"name": "helper", "staff": True,
+                             "permissions": ["role.manage", "review.decide"]}, format="json")
+        self.assertEqual(r.status_code, 201, r.data)
+        helper = User.objects.create_user("hal", password="secret1234")
+        self.give(helper, "helper")
+        helper.refresh_from_db()
+        other = User.objects.create_user("oz", password="secret1234")
+        self.assertEqual(self.give(other, "admin", by=helper).status_code, 400)
+        self.assertEqual(self.give(self.admin, "moderator", by=helper).status_code, 400)
+        r = self.client.post("/api/admin/roles/", {"name": "boss", "staff": True,
+                             "permissions": ["policy.edit"]}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_protected_roles_and_accounts(self):
+        self.login_as(self.admin)
+        admin_role, author = self.role("admin"), self.role("author")
+        r = self.client.put(f"/api/admin/roles/{admin_role.pk}/", {"name": "admin", "permissions": []},
+                            format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.delete(f"/api/admin/roles/{author.pk}/").status_code, 400)
+        self.assertEqual(self.give(self.admin, "moderator").status_code, 400)  # yourself
+        self.assertEqual(self.give(self.root, "moderator").status_code, 400)
+        self.assertEqual(self.give(self.anna, "moderator").status_code, 400)  # has a story
+
+    def test_a_role_in_use_cannot_be_deleted(self):
+        self.login_as(self.admin)
+        r = self.client.post("/api/admin/roles/", {"name": "guest"}, format="json")
+        self.give(self.ben, "guest")
+        self.assertEqual(self.client.delete(f"/api/admin/roles/{r.data['id']}/").status_code, 400)
+        self.give(self.ben, "author")
+        self.assertEqual(self.client.delete(f"/api/admin/roles/{r.data['id']}/").status_code, 204)
+
+    def test_a_person_without_stories_can_be_given_back(self):
+        mia = self.moderator()
+        self.assertEqual(self.give(mia, "author").status_code, 200)
+        mia.refresh_from_db()
+        self.assertFalse(mia.is_staff)
 

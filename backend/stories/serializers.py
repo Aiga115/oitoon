@@ -8,8 +8,9 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from policy import RuleError, split
 
-from .models import Profile, Comment, CommentEvent, Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
+from .models import Role, Profile, Comment, CommentEvent, Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
 from .moderation import rule_uses_ai
+from .rbac import LOCKED, PERMISSIONS, permissions_of, role_of, role_permissions, side
 
 # Only these tags/attributes survive. They match what the Quill toolbar can produce
 # (bold, italic, size). Quill sizes are span classes like "ql-size-large".
@@ -149,14 +150,56 @@ class StorySerializer(serializers.ModelSerializer):
 class RatingSerializer(serializers.Serializer):
     value = serializers.IntegerField(min_value=1, max_value=5)
     
+class RoleSerializer(serializers.ModelSerializer):
+    permissions = serializers.ListField(child=serializers.ChoiceField(choices=list(PERMISSIONS)), required=False)
+    locked = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Role
+        fields = ["id", "name", "staff", "permissions", "builtin", "locked"]
+        read_only_fields = ["builtin"]
+
+    def get_locked(self, role):
+        return role.name == LOCKED
+
+    def to_representation(self, role):
+        return {**super().to_representation(role), "permissions": sorted(role_permissions(role))}
+
+    def validate(self, attrs):
+        role, me = self.instance, self.context["request"].user
+        staff = role.staff if role else attrs.get("staff", False)
+        if role:
+            if role.name == LOCKED:
+                raise serializers.ValidationError({"detail": "The admin role cannot be changed."})
+            if role == role_of(me):
+                raise serializers.ValidationError({"detail": "You cannot change your own role."})
+            if attrs.get("staff", role.staff) != role.staff:
+                raise serializers.ValidationError({"detail": "A role cannot change sides."})
+            if role.builtin and attrs.get("name", role.name) != role.name:
+                raise serializers.ValidationError({"detail": "A built-in role cannot be renamed."})
+        if "permissions" in attrs:
+            new = set(attrs["permissions"])
+            if not new <= side(staff):
+                raise serializers.ValidationError({"detail": "These permissions are for the other kind of account."})
+            changed = new ^ (role_permissions(role) if role else set())
+            if staff and not changed <= permissions_of(me):
+                raise serializers.ValidationError({"detail": "You cannot change permissions that you do not have."})
+            attrs["permissions"] = sorted(new)
+        return attrs
+
+
 class AdminUserSerializer(serializers.ModelSerializer):
+    role = serializers.SerializerMethodField()
     story_count = serializers.SerializerMethodField()
     rating_count = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "username", "is_staff", "is_superuser",
+        fields = ["id", "username", "role", "is_staff", "is_superuser",
                   "date_joined", "last_login", "story_count", "rating_count"]
+
+    def get_role(self, obj):
+        return role_of(obj).name
 
     def get_story_count(self, obj):
         return obj.stories.count()
