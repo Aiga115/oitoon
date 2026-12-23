@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import api, { errorText } from "../api";
 import { useAuth } from "../AuthContext";
 import { formatDate } from "../utils";
-import Hero from "../components/Hero";
-import StoryTile from "../components/StoryTile";
+import AuthorCard from "../components/AuthorCard";
+import StoryList from "../components/StoryList";
 
 export default function AuthorPage() {
   const { username } = useParams();
@@ -36,23 +36,19 @@ export default function AuthorPage() {
 
   return (
     <div>
-      <Hero
-        title={author.username}
-        subtitle={`Member since ${formatDate(author.date_joined)} · ${author.stories.length} stories · ${author.followers} followers`}
-      />
-      {user && user !== author.username && (
-        <p>
+      <AuthorCard author={author}>
+        <p className="meta">Member since {formatDate(author.date_joined)}</p>
+        {user === author.username && <Link className="button" to="/profile">Edit profile</Link>}
+        {user && user !== author.username && (
           <button className={author.following ? "secondary" : ""} onClick={toggleFollow}>
             {author.following ? "Unfollow" : "Follow"}
           </button>
-        </p>
-      )}
-      {followError && <p className="error">{followError}</p>}
-      <div className="grid">
-        {author.stories.map((s) => (
-          <StoryTile key={s.id} story={s} />
-        ))}
-      </div>
+        )}
+        {followError && <p className="error">{followError}</p>}
+      </AuthorCard>
+      <h2>Stories</h2>
+      {author.stories.length === 0 && <p>No stories yet.</p>}
+      <StoryList stories={author.stories} />
     </div>
   );
 }

@@ -34,7 +34,7 @@ export default function Navbar() {
       {admin && <Link to="/admin/rules">Rules</Link>}
       {admin && <Link to="/admin/log">Rule log</Link>}
       <span className="spacer" />
-      {user && <span>{user}</span>}
+      {user && <Link to={`/authors/${user}`}>{user}</Link>}
       {user && (
         <button onClick={() => { logoutUser(); navigate("/"); }}>Log out</button>
       )}

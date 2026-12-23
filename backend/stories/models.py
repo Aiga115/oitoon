@@ -159,6 +159,24 @@ class CommentReport(models.Model):
         constraints = [models.UniqueConstraint(fields=["comment", "user"], name="one_report_each")]
 
 
+def avatar_path(instance, filename):
+    ext = os.path.splitext(filename)[1].lower()
+    return f"avatars/{uuid.uuid4().hex}{ext}"
+
+
+class Profile(models.Model):
+    """What a person tells about themselves. All of it is optional."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile")
+    nickname = models.CharField(max_length=30, blank=True)
+    bio = models.CharField(max_length=300, blank=True)
+    avatar = models.ImageField(upload_to=avatar_path, blank=True)
+
+
+@receiver(post_delete, sender=Profile)
+def delete_avatar_file(sender, instance, **kwargs):
+    instance.avatar.delete(save=False)
+
+
 class Follow(models.Model):
     follower = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="following")
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="followers")

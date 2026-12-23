@@ -840,12 +840,39 @@ class FollowTests(BaseTest):
         self.client.force_authenticate(user=None)
         self.assertEqual(self.client.put("/api/authors/anna/follow/").status_code, 401)
 
-    def test_the_feed_has_only_public_stories_of_followed_authors(self):
+    def test_following_shows_the_authors_and_only_public_stories(self):
         Story.objects.create(author=self.anna, title="Secret", content="x", status="draft")
         self.follow()
-        self.assertEqual([s["title"] for s in self.client.get("/api/feed/").data], ["Anna story"])
+        anna = self.client.get("/api/following/").data[0]
+        self.assertEqual((anna["username"], anna["followers"]), ("anna", 1))
+        self.assertEqual([story["title"] for story in anna["stories"]], ["Anna story"])
         self.client.delete("/api/authors/anna/follow/")
-        self.assertEqual(self.client.get("/api/feed/").data, [])
+        self.assertEqual(self.client.get("/api/following/").data, [])
+
+    def test_a_profile_is_shown_on_the_author_page(self):
+        self.login_as(self.anna)
+        r = self.client.put("/api/profile/", {"nickname": "Annie", "bio": "I write."})
+        self.assertEqual(r.status_code, 200, r.data)
+        self.client.force_authenticate(user=None)
+        data = self.client.get("/api/authors/anna/").data
+        self.assertEqual((data["nickname"], data["bio"], data["avatar"]), ("Annie", "I write.", None))
+        self.assertEqual(self.client.put("/api/profile/", {"bio": "x"}).status_code, 401)
+        self.login_as(self.anna)
+        self.assertEqual(self.client.put("/api/profile/", {"bio": "x" * 301}).status_code, 400)
+
+    def test_avatar_upload_and_removal(self):
+        picture = io.BytesIO()
+        Image.new("RGB", (8, 8)).save(picture, "PNG")
+        self.login_as(self.anna)
+        with tempfile.TemporaryDirectory() as folder, override_settings(MEDIA_ROOT=folder):
+            upload = SimpleUploadedFile("me.png", picture.getvalue(), content_type="image/png")
+            r = self.client.put("/api/profile/", {"avatar": upload}, format="multipart")
+            self.assertIn("/media/avatars/", r.data["avatar"])
+            r = self.client.put("/api/profile/", {"avatar": ""}, format="multipart")
+            self.assertIsNone(r.data["avatar"])
+            fake = SimpleUploadedFile("me.png", b"not a picture", content_type="image/png")
+            r = self.client.put("/api/profile/", {"avatar": fake}, format="multipart")
+            self.assertEqual(r.status_code, 400)
 
     def test_followers_are_told_once(self):
         self.follow()

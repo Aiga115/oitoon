@@ -17,12 +17,12 @@ from policy.vocabulary import ACTIONS, EVENTS, FACTS
 from . import moderation, notify, recommender
 
 from .permissions import IsAuthorOrReadOnly, IsNormalUser
-from .models import Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import Profile, Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
 from .serializers import (AdminStorySerializer, AdminTokenSerializer, AdminUserSerializer,
                           GenreSerializer, PolicyDecisionSerializer, PolicyRuleSerializer, RatingSerializer, RegisterSerializer,
                           StorySerializer, UserTokenSerializer,
                           ReviewSerializer, CommentSerializer, CommentReviewSerializer,
-                          VoteSerializer)
+                          VoteSerializer, ProfileSerializer)
 
 class GenreListView(generics.ListAPIView):
     queryset = Genre.objects.all()
@@ -119,20 +119,39 @@ def what_rules_read(story):
     return story.title, story.content, sorted(genre.id for genre in story.genres.all())
 
 
+def profile_data(author, request):
+    """The public card of an author, used by the author page and the Following page."""
+    profile = Profile.objects.filter(user=author).first() or Profile(user=author)
+    stories = Story.objects.public().filter(author=author).order_by("-created_at")
+    return {
+        "username": author.username,
+        **ProfileSerializer(profile, context={"request": request}).data,
+        "date_joined": author.date_joined,
+        "followers": author.followers.count(),
+        "stories": [{"id": s.id, "title": s.title, "status_label": s.get_status_display(),
+                     "created_at": s.created_at} for s in stories],
+    }
+
+
 class AuthorProfileView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request, username):
         author = get_object_or_404(User, username=username, is_staff=False)
-        stories = Story.objects.public().filter(author=author).prefetch_related("genres")
         user = request.user
         return Response({
-            "followers": author.followers.count(),
+            **profile_data(author, request),
             "following": user.is_authenticated and author.followers.filter(follower=user).exists(),
-            "username": author.username,
-            "date_joined": author.date_joined,
-            "stories": StorySerializer(stories, many=True, context={"request": request}).data,
         })
+
+
+class MyProfileView(generics.RetrieveUpdateAPIView):
+    """Read and change your own nickname, description and avatar."""
+    serializer_class = ProfileSerializer
+    permission_classes = [IsNormalUser]
+
+    def get_object(self):
+        return Profile.objects.get_or_create(user=self.request.user)[0]
 
 
 class FollowView(APIView):
@@ -158,15 +177,13 @@ class FollowView(APIView):
         return self.answer(author, False)
 
 
-class FeedView(generics.ListAPIView):
-    """Public stories of the authors you follow, the newest first."""
-    serializer_class = StorySerializer
+class FollowingView(APIView):
+    """The authors you follow, the latest followed first."""
     permission_classes = [IsNormalUser]
 
-    def get_queryset(self):
-        followed = Follow.objects.filter(follower=self.request.user).values("author_id")
-        stories = Story.objects.public().filter(author_id__in=followed)
-        return stories.select_related("author").prefetch_related("genres").order_by("-created_at")[:50]
+    def get(self, request):
+        follows = Follow.objects.filter(follower=request.user).select_related("author").order_by("-created_at")
+        return Response([profile_data(f.author, request) for f in follows])
 
 
 class NotificationListView(APIView):
