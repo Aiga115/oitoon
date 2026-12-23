@@ -10,6 +10,7 @@ SETTINGS = {
     "recommend.min_shared_raters": ("Readers two stories must share to count as similar", 2, 1, 50),
     "recommend.count": ("Stories shown on the Recommended page", 10, 1, 50),
     "recommend.top_min_ratings": ("Ratings a story needs to appear in the top-rated list", 2, 1, 50),
+    "recommend.text_weight_ratings": ("Ratings a story needs before readers' ratings count as much as its text", 5, 1, 50),
     "upload.max_image_mb": ("Largest cover or avatar image, in MB", 2, 1, 10),
     "ai.suggest_genres": ("Suggest genres with AI (1 = yes, 0 = no)", 1, 0, 1),
     "ai.genre_min_percent": ("How sure the AI must be to suggest a genre, in percent", 60, 1, 100),

@@ -1,8 +1,9 @@
+import unittest
 from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
 import ai
-from . import jobs
+from . import jobs, recommender, textsim
 from .models import AiJob, Setting, Comment, PolicyDecision, RuleVersion, Genre, PolicyRule, Role, AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
 import io
 import tempfile
@@ -1243,4 +1244,52 @@ class ReplyTests(BaseTest):
         self.login_as(self.ben)
         self.client.delete(f"/api/comments/{self.first.pk}/")
         self.assertFalse(Comment.objects.exists())
+
+
+class TextSimilarityTests(unittest.TestCase):
+    def test_shared_words_make_stories_alike_and_common_words_do_not(self):
+        vectors = textsim.vectors({
+            1: textsim.words_of("the dragon and the castle"),
+            2: textsim.words_of("the dragon flew to the castle and back"),
+            3: textsim.words_of("the office and the printer"),
+            4: textsim.words_of("the kitchen and the soup"),
+        })
+        self.assertGreater(textsim.similarity(vectors[1], vectors[2]), 0.3)
+        self.assertEqual(textsim.similarity(vectors[1], vectors[3]), 0)
+
+    def test_with_many_stories_a_word_in_most_of_them_is_ignored(self):
+        documents = {i: ["often", f"own{i}"] for i in range(textsim.MANY_STORIES)}
+        documents[0] = ["rare"]
+        self.assertNotIn("often", textsim.vectors(documents)[1])
+
+    def test_a_small_library_still_finds_matches(self):
+        vectors = textsim.vectors({1: ["dragon"], 2: ["dragon"], 3: ["dragon"], 4: ["office"], 5: ["soup"]})
+        self.assertGreater(textsim.similarity(vectors[1], vectors[2]), 0.9)
+
+    def test_the_more_ratings_the_more_they_count(self):
+        ratings = pd.Series({1: 1.0, 2: 0.0})
+        text = pd.Series({1: 0.0, 2: 1.0})
+        new = recommender.blend(ratings, text, {1: 0, 2: 0}, half=5)
+        self.assertGreater(new[2], new[1])
+        old = recommender.blend(ratings, text, {1: 50, 2: 50}, half=5)
+        self.assertGreater(old[1], old[2])
+
+
+class ColdStartTests(BaseTest):
+    def test_a_new_story_without_ratings_is_recommended_for_its_words(self):
+        reader = User.objects.create_user("rita", password="secret1234")
+
+        def story(title, text):
+            return Story.objects.create(author=self.anna, title=title, content=f"<p>{text}</p>")
+
+        liked = [story("a", "dragon castle wizard"), story("b", "wizard dragon sword")]
+        disliked = story("c", "office printer meeting")
+        new_match = story("d", "a young wizard meets a dragon")
+        new_other = story("e", "another meeting about the printer")
+        for item, value in ((liked[0], 5), (liked[1], 5), (disliked, 1)):
+            Rating.objects.create(user=reader, story=item, value=value)
+        mode, ids, _ = recommender.recommend_for(reader)
+        self.assertEqual(mode, "personalised")
+        self.assertEqual(ids[0], new_match.pk)
+        self.assertNotIn(new_other.pk, ids)
 
