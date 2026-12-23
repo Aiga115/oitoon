@@ -5,11 +5,13 @@ export const ruleName = (name) => name.replaceAll("_", " ");
 const FACTS = {
   "ai.toxicity": ["AI toxicity", (v) => (v === null ? "no score" : `${v} (0 is fine, 1 is very toxic)`)],
   "ai.status": ["AI check", (v) => ({
-    ok: "checked the whole story",
-    partial: "checked only part of the story",
+    ok: "checked the whole text",
+    partial: "checked only part of the text",
     unavailable: "could not run",
   }[v] ?? v)],
   "story.words": ["Words in the story", String],
+  "comment.words": ["Words in the comment", String],
+  "reports.count": ["Reports from readers", String],
   "story.genres": ["Genres", (v) => v.join(", ") || "none"],
   "author.story_count": ["Author's earlier stories", String],
   "author.account_age_days": ["Account age", (v) => (v === 0 ? "less than a day" : v === 1 ? "1 day" : `${v} days`)],

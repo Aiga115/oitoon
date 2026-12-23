@@ -25,6 +25,13 @@ urlpatterns = [
     path("admin/decisions/", views.AdminDecisionListView.as_view()),
     path("admin/reviews/", views.AdminReviewQueueView.as_view()),
     path("stories/<int:pk>/resubmit/", views.ResubmitView.as_view()),
+    path("stories/<int:pk>/comments/", views.CommentListView.as_view()),
+    path("comments/<int:pk>/", views.CommentDetailView.as_view()),
+    path("comments/<int:pk>/report/", views.CommentReportView.as_view()),
+    path("admin/comments/reviews/", views.AdminCommentQueueView.as_view()),
+    path("admin/comments/<int:pk>/", views.AdminCommentDetailView.as_view()),
+    path("admin/comments/<int:pk>/approve/", views.AdminCommentReviewView.as_view(action="approve")),
+    path("admin/comments/<int:pk>/reject/", views.AdminCommentReviewView.as_view(action="reject")),
     path("genres/", views.GenreListView.as_view()),
     path("recommendations/", views.RecommendationView.as_view()),
 ]

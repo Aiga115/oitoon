@@ -122,3 +122,17 @@ Check a key by hand, from `backend`: `python -m ai "You are an idiot"`.
 
 Limits: published text is sent to an outside company. The model can be wrong, so the example
 rule holds a story for a person to review instead of hiding it.
+
+## Comments
+
+Readers comment on public stories (plain text, at most 2000 characters). The same language decides:
+
+| Event | When | Facts besides `author.*` and `ai.*` |
+|---|---|---|
+| `story.publish` | a story is published or changed | `story.words`, `story.genres` |
+| `comment.create` | a comment is written or changed | `comment.words` |
+| `report.create` | a reader reports a comment | `comment.words`, `reports.count` |
+
+The checker refuses a fact that the event does not have. A comment moves through the same state
+machine as a story, without "send back": a rejected comment can only be deleted. Each reader can
+report a comment once. After an admin approves it, only newer reports are counted.

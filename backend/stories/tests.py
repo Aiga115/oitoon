@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
 import ai
-from .models import AiScore, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import AiScore, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
 import io
 import tempfile
 from unittest.mock import patch
@@ -498,7 +498,7 @@ class ModerationTests(BaseTest):
     def test_load_rules_command(self):
         PolicyRule.objects.all().delete()
         call_command("load_rules", stdout=io.StringIO())
-        self.assertEqual(PolicyRule.objects.count(), 7)
+        self.assertEqual(PolicyRule.objects.count(), 9)
         self.assertTrue(all(r.text.startswith(f"RULE {r.name} ") for r in PolicyRule.objects.all()))
 
 
@@ -668,4 +668,118 @@ class AiCheckTests(BaseTest):
             self.assertFalse(self.publish("<p>You are an idiot</p>").in_review)
             self.rule('WHEN ai.status == "unavailable" THEN HOLD_FOR_REVIEW', name="ai_down")
             self.assertTrue(self.publish("<p>Another</p>").in_review)
+
+
+@override_settings(AI_PROVIDER="fake", GROQ_API_KEY="")
+class CommentTests(BaseTest):
+    def rule(self, text, event="comment.create", name="c"):
+        PolicyRule.objects.create(name=name, text=f"RULE {name} PRIORITY 1 ON {event} {text}")
+
+    def comment(self, text="Nice story", user=None):
+        self.login_as(user or self.ben)
+        r = self.client.post(f"/api/stories/{self.story.pk}/comments/", {"text": text})
+        self.assertEqual(r.status_code, 201, r.data)
+        return Comment.objects.get(pk=r.data["id"])
+
+    def listed(self, user=None):
+        self.client.force_authenticate(user=user)
+        return [c["text"] for c in self.client.get(f"/api/stories/{self.story.pk}/comments/").data]
+
+    def report(self, comment, user):
+        self.login_as(user)
+        return self.client.post(f"/api/comments/{comment.pk}/report/")
+
+    def test_everyone_reads_and_only_users_write(self):
+        self.comment()
+        self.assertEqual(self.listed(), ["Nice story"])
+        self.client.force_authenticate(user=None)
+        url = f"/api/stories/{self.story.pk}/comments/"
+        self.assertEqual(self.client.post(url, {"text": "x"}).status_code, 401)
+        self.login_as(self.admin)
+        self.assertEqual(self.client.post(url, {"text": "x"}).status_code, 403)
+
+    def test_empty_and_very_long_comments_are_refused(self):
+        self.login_as(self.ben)
+        for text in ("   ", "x" * 2001):
+            r = self.client.post(f"/api/stories/{self.story.pk}/comments/", {"text": text})
+            self.assertEqual(r.status_code, 400)
+
+    def test_no_comments_on_a_draft(self):
+        Story.objects.filter(pk=self.story.pk).update(status="draft")
+        self.login_as(self.ben)
+        r = self.client.post(f"/api/stories/{self.story.pk}/comments/", {"text": "x"})
+        self.assertEqual(r.status_code, 404)
+
+    def test_who_can_edit_and_delete(self):
+        comment = self.comment()
+        url = f"/api/comments/{comment.pk}/"
+        self.login_as(self.anna)
+        self.assertEqual(self.client.put(url, {"text": "changed"}).status_code, 403)
+        self.assertEqual(self.client.delete(url).status_code, 403)
+        self.login_as(self.ben)
+        self.assertEqual(self.client.put(url, {"text": "changed"}).data["text"], "changed")
+        self.login_as(self.admin)
+        self.assertEqual(self.client.put(url, {"text": "no"}).status_code, 403)
+        self.assertEqual(self.client.delete(url).status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/admin/comments/{comment.pk}/").status_code, 204)
+
+    def test_a_toxic_comment_is_held_and_only_its_writer_sees_it(self):
+        self.rule("WHEN ai.toxicity >= 0.85 THEN HOLD_FOR_REVIEW")
+        comment = self.comment("You idiot")
+        self.assertEqual(comment.state, "in_review")
+        self.assertEqual(self.listed(), [])
+        self.assertEqual(self.listed(self.anna), [])
+        self.assertEqual(self.listed(self.ben), ["You idiot"])
+        self.assertEqual(comment.decisions.get().facts["ai.toxicity"], 0.95)
+
+    def test_an_edit_is_checked_again(self):
+        self.rule("WHEN ai.toxicity >= 0.85 THEN HIDE")
+        comment = self.comment()
+        self.client.put(f"/api/comments/{comment.pk}/", {"text": "stupid"})
+        comment.refresh_from_db()
+        self.assertEqual(comment.state, "hidden")
+
+    def test_review_of_a_comment(self):
+        self.rule("WHEN comment.words < 3 THEN HOLD_FOR_REVIEW")
+        comment = self.comment("Short one")
+        self.login_as(self.admin)
+        queue = self.client.get("/api/admin/comments/reviews/").data
+        self.assertEqual(queue[0]["held_by"]["rule"], "c")
+        url = f"/api/admin/comments/{comment.pk}/"
+        self.assertEqual(self.client.post(url + "reject/").status_code, 400)
+        self.assertEqual(self.client.post(url + "reject/", {"note": "too short"}).status_code, 200)
+        self.assertEqual(comment.decisions.get().outcome, "rejected")
+        self.login_as(self.ben)
+        mine = self.client.get(f"/api/stories/{self.story.pk}/comments/").data[0]
+        self.assertEqual(mine["note"], "too short")
+        r = self.client.put(f"/api/comments/{comment.pk}/", {"text": "again"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_three_reports_hold_a_comment_and_approval_resets_the_count(self):
+        self.rule("WHEN reports.count >= 3 THEN HOLD_FOR_REVIEW", event="report.create")
+        comment = self.comment()
+        readers = [User.objects.create_user(f"r{i}", password="secret1234") for i in range(4)]
+        for reader in (readers[0], readers[0], readers[1]):  # a second report does not count
+            self.assertEqual(self.report(comment, reader).status_code, 204)
+        comment.refresh_from_db()
+        self.assertEqual(comment.state, "public")
+        self.report(comment, readers[2])
+        comment.refresh_from_db()
+        self.assertEqual(comment.state, "in_review")
+        self.login_as(self.admin)
+        self.client.post(f"/api/admin/comments/{comment.pk}/approve/")
+        self.report(comment, readers[3])
+        comment.refresh_from_db()
+        self.assertEqual(comment.state, "public")
+
+    def test_you_cannot_report_yourself(self):
+        self.assertEqual(self.report(self.comment(), self.ben).status_code, 400)
+
+    def test_comment_decisions_are_not_shown_as_story_decisions(self):
+        self.rule("WHEN comment.words < 3 THEN HOLD_FOR_REVIEW")
+        self.comment("Short")
+        Story.objects.filter(pk=self.story.pk).update(in_review=True)
+        self.login_as(self.admin)
+        self.assertIsNone(self.client.get("/api/admin/reviews/").data[0]["held_by"])
+        self.assertEqual(self.client.get("/api/admin/decisions/").data[0]["comment_text"], "Short")
 

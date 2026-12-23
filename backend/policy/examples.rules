@@ -28,3 +28,11 @@ RULE toxic_story PRIORITY 20
 ON story.publish
 WHEN ai.toxicity >= 0.85
 THEN HOLD_FOR_REVIEW
+
+RULE toxic_comment PRIORITY 5 ON comment.create
+WHEN ai.toxicity >= 0.85
+THEN HOLD_FOR_REVIEW
+
+RULE reported_comment PRIORITY 5 ON report.create
+WHEN reports.count >= 3
+THEN HOLD_FOR_REVIEW

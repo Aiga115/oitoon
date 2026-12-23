@@ -8,7 +8,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from policy import RuleError, split
 
-from .models import Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
+from .models import Comment, CommentEvent, Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
 from .moderation import rule_uses_ai
 
 # Only these tags/attributes survive. They match what the Quill toolbar can produce
@@ -182,6 +182,8 @@ class PolicyDecisionSerializer(serializers.ModelSerializer):
     author_username = serializers.CharField(source="story.author.username", read_only=True)
     reviewed_by = serializers.CharField(source="reviewed_by.username", read_only=True, default=None)
     by_ai = serializers.SerializerMethodField()
+    comment_text = serializers.CharField(source="comment.text", read_only=True, default=None)
+    comment_author = serializers.CharField(source="comment.author.username", read_only=True, default=None)
 
     def get_by_ai(self, obj):
         return rule_uses_ai(obj.winner)
@@ -189,7 +191,8 @@ class PolicyDecisionSerializer(serializers.ModelSerializer):
     class Meta:
         model = PolicyDecision
         fields = ["id", "story", "story_title", "author_username", "actions", "winner", "matched",
-                  "facts", "created_at", "outcome", "reviewed_by", "by_ai"]
+                  "facts", "created_at", "outcome", "reviewed_by", "by_ai",
+                  "comment_text", "comment_author"]
 
 
 class ModerationEventSerializer(serializers.ModelSerializer):
@@ -198,6 +201,11 @@ class ModerationEventSerializer(serializers.ModelSerializer):
     class Meta:
         model = ModerationEvent
         fields = ["id", "action", "from_state", "to_state", "actor", "note", "created_at"]
+
+
+def why_held(decision):
+    return decision and {"rule": decision.winner, "facts": decision.facts,
+                         "actions": decision.actions, "by_ai": rule_uses_ai(decision.winner)}
 
 
 class ReviewSerializer(StorySerializer):
@@ -209,6 +217,42 @@ class ReviewSerializer(StorySerializer):
         fields = StorySerializer.Meta.fields + ["history", "held_by"]
 
     def get_held_by(self, obj):
-        decision = obj.decisions.first()  # newest first
-        return decision and {"rule": decision.winner, "facts": decision.facts,
-                             "actions": decision.actions, "by_ai": rule_uses_ai(decision.winner)}
+        return why_held(obj.decisions.filter(comment=None).first())  # newest first
+
+
+class CommentSerializer(serializers.ModelSerializer):
+    author_username = serializers.CharField(source="author.username", read_only=True)
+    note = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Comment
+        fields = ["id", "story", "author_username", "text", "state", "note", "created_at"]
+        read_only_fields = ["story", "state"]
+
+    def get_note(self, obj):
+        """The reason of a rejection, for the writer only."""
+        request = self.context.get("request")
+        if obj.state != "rejected" or not request or request.user != obj.author:
+            return ""
+        last = obj.events.last()
+        return last.note if last else ""
+
+
+class CommentEventSerializer(serializers.ModelSerializer):
+    actor = serializers.CharField(source="actor.username", read_only=True, default=None)
+
+    class Meta:
+        model = CommentEvent
+        fields = ["id", "action", "actor", "note", "created_at"]
+
+
+class CommentReviewSerializer(CommentSerializer):
+    story_title = serializers.CharField(source="story.title", read_only=True)
+    history = CommentEventSerializer(source="events", many=True, read_only=True)
+    held_by = serializers.SerializerMethodField()
+
+    class Meta(CommentSerializer.Meta):
+        fields = CommentSerializer.Meta.fields + ["story_title", "history", "held_by"]
+
+    def get_held_by(self, obj):
+        return why_held(obj.decisions.first())

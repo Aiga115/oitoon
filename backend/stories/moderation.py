@@ -11,7 +11,8 @@ from django.utils import timezone
 import ai
 from policy import RuleError, evaluate, load, uses, workflow
 
-from .models import AiScore, ModerationEvent, PolicyDecision, PolicyRule, Rating, Story
+from .models import (AiScore, CommentEvent, CommentReport, ModerationEvent, PolicyDecision,
+                     PolicyRule, Rating, Story)
 
 logger = logging.getLogger(__name__)
 
@@ -21,16 +22,35 @@ def count_words(content):
     return len(html.unescape(nh3.clean(spaced, tags=set())).split())
 
 
-def facts_for(story):
-    author = story.author
-    earlier = Story.objects.public().filter(author=author).exclude(pk=story.pk)
-    ratings = Rating.objects.filter(story__author=author).exclude(story=story)
+def author_facts(author, story=None):
+    """Facts about a person. The story being checked is not counted."""
+    skip = story.pk if story else None
+    earlier = Story.objects.public().filter(author=author).exclude(pk=skip)
+    ratings = Rating.objects.filter(story__author=author).exclude(story_id=skip)
     return {
-        "story.words": count_words(story.content),
-        "story.genres": [genre.name for genre in story.genres.all()],
         "author.story_count": earlier.count(),
         "author.account_age_days": (timezone.now() - author.date_joined).days,
         "author.average_rating": ratings.aggregate(avg=Avg("value"))["avg"],
+    }
+
+
+def facts_for(story):
+    return {
+        "story.words": count_words(story.content),
+        "story.genres": [genre.name for genre in story.genres.all()],
+        **author_facts(story.author, story),
+    }
+
+
+def comment_facts(comment):
+    approved = comment.events.filter(action="approve").last()
+    reports = CommentReport.objects.filter(comment=comment)
+    if approved:  # an admin has seen the older reports
+        reports = reports.filter(created_at__gt=approved.created_at)
+    return {
+        "comment.words": len(comment.text.split()),
+        "reports.count": reports.count(),
+        **author_facts(comment.author),
     }
 
 
@@ -54,13 +74,14 @@ class SavedScores:
         AiScore.objects.get_or_create(key=key, defaults={"score": score})
 
 
-def ai_facts(title, content):
+def ai_facts(title, content, events=("story.publish",)):
     """Ask the AI about a text. Call it outside a transaction, because it can take seconds.
 
     Returns {} when the check is off or no active rule needs it, so nothing is sent.
     """
     provider = ai.make_provider(settings.AI_PROVIDER, settings.GROQ_API_KEY, settings.AI_MODEL)
-    if provider is None or not uses(active_rules(), "ai."):
+    rules = [rule for rule in active_rules() if rule.event in events]
+    if provider is None or not uses(rules, "ai."):
         return {}
     chunks = ai.split_text(f"<p>{html.escape(title)}</p>{content}")
     toxicity, status = ai.score(chunks, provider, SavedScores())
@@ -84,7 +105,7 @@ def move(story, action, role, actor=None, note=""):
     ModerationEvent.objects.create(story=story, action=action, from_state=before,
                                    to_state=story.state, actor=actor, note=note.strip()[:500])
     if action in ("approve", "reject"):
-        story.decisions.filter(outcome="").update(
+        story.decisions.filter(outcome="", comment=None).update(
             outcome="approved" if action == "approve" else "rejected",
             reviewed_by=actor, reviewed_at=timezone.now())
 
@@ -100,3 +121,32 @@ def check_publication(story, extra_facts=None):
         move(story, action, workflow.RULES)
     PolicyDecision.objects.create(story=story, actions=decision.actions, winner=decision.winner,
                                   matched=decision.matched, facts=facts)
+
+
+def move_comment(comment, action, role, actor=None, note=""):
+    """The same state machine as for stories, with the comment's own history."""
+    before = comment.state
+    comment.state = workflow.apply(before, action, role, note)
+    comment.save(update_fields=["state"])
+    CommentEvent.objects.create(comment=comment, action=action, from_state=before,
+                                to_state=comment.state, actor=actor, note=note.strip()[:500])
+    if action in ("approve", "reject"):
+        comment.decisions.filter(outcome="").update(
+            outcome="approved" if action == "approve" else "rejected",
+            reviewed_by=actor, reviewed_at=timezone.now())
+
+
+def check_comment(comment, event, extra_facts=None):
+    """Run the rules of one event on a comment. A rule can only make it stricter."""
+    facts = {**comment_facts(comment), **(extra_facts or {})}
+    if event != "report.create":
+        del facts["reports.count"]
+    decision = evaluate(active_rules(), event, facts)
+    if not decision.winner:
+        return
+    action = "hide" if "HIDE" in decision.actions else "hold"
+    if not workflow.can(comment.state, action, workflow.RULES):
+        return  # already held or hidden: do not log the same thing again
+    move_comment(comment, action, workflow.RULES)
+    PolicyDecision.objects.create(story=comment.story, comment=comment, actions=decision.actions,
+                                  winner=decision.winner, matched=decision.matched, facts=facts)

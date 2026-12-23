@@ -5,7 +5,7 @@ The language has no loops, so walking the tree once always ends.
 import operator
 from dataclasses import dataclass
 
-from .tree import Fact, Literal, Logic, Not
+from .tree import Fact, Literal, Logic, Not, facts_in
 from .vocabulary import ACTIONS
 
 OPERATORS = {
@@ -39,15 +39,7 @@ def evaluate(rules, event, facts):
 
 def uses(rules, prefix):
     """Does any rule read a fact that starts with prefix?"""
-    def inside(node):
-        if isinstance(node, Fact):
-            return node.name.startswith(prefix)
-        if isinstance(node, Not):
-            return inside(node.operand)
-        if isinstance(node, Logic):
-            return any(inside(part) for part in node.operands)
-        return not isinstance(node, Literal) and (inside(node.left) or inside(node.right))
-    return any(inside(rule.condition) for rule in rules)
+    return any(fact.name.startswith(prefix) for rule in rules for fact in facts_in(rule.condition))
 
 
 def value_of(node, facts):

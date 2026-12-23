@@ -94,6 +94,9 @@ class PolicyRule(models.Model):
 class PolicyDecision(models.Model):
     """The log: why a story was held or hidden, and what an admin decided later."""
     story = models.ForeignKey(Story, on_delete=models.CASCADE, related_name="decisions")
+    # Set when the decision is about a comment on that story.
+    comment = models.ForeignKey("Comment", null=True, blank=True, on_delete=models.CASCADE,
+                                related_name="decisions")
     actions = models.JSONField()
     winner = models.CharField(max_length=60)
     matched = models.JSONField()
@@ -106,6 +109,43 @@ class PolicyDecision(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+
+
+class Comment(models.Model):
+    """A reader's comment. Its state is moved by policy.workflow, like a story's."""
+    story = models.ForeignKey(Story, on_delete=models.CASCADE, related_name="comments")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="comments")
+    text = models.TextField(max_length=2000)
+    state = models.CharField(max_length=10, default="public")  # public, in_review, rejected, hidden
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+
+class CommentEvent(models.Model):
+    """The history of a comment: who changed its state, when and why. No actor means the rules."""
+    comment = models.ForeignKey(Comment, on_delete=models.CASCADE, related_name="events")
+    action = models.CharField(max_length=10)
+    from_state = models.CharField(max_length=10)
+    to_state = models.CharField(max_length=10)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                              on_delete=models.SET_NULL, related_name="+")
+    note = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+
+class CommentReport(models.Model):
+    comment = models.ForeignKey(Comment, on_delete=models.CASCADE, related_name="reports")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["comment", "user"], name="one_report_each")]
 
 
 class AiScore(models.Model):
