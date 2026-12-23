@@ -44,5 +44,10 @@ urlpatterns = [
     path("admin/comments/<int:pk>/approve/", views.AdminCommentReviewView.as_view(action="approve")),
     path("admin/comments/<int:pk>/reject/", views.AdminCommentReviewView.as_view(action="reject")),
     path("genres/", views.GenreListView.as_view()),
+    path("settings/", views.SettingsView.as_view()),
+    path("admin/settings/", views.AdminSettingsView.as_view()),
+    path("admin/settings/log/", views.AdminSettingLogView.as_view()),
+    path("admin/genres/", views.AdminGenreListView.as_view()),
+    path("admin/genres/<int:pk>/", views.AdminGenreDetailView.as_view()),
     path("recommendations/", views.RecommendationView.as_view()),
 ]

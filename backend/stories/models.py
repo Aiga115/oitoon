@@ -213,6 +213,24 @@ class UserRole(models.Model):
     role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name="assigned")
 
 
+class Setting(models.Model):
+    """A value an administrator changed. See stories/config.py."""
+    key = models.CharField(max_length=40, unique=True)
+    value = models.IntegerField()
+
+
+class SettingChange(models.Model):
+    """The audit log of settings and genres: who changed what, from what, to what."""
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    what = models.CharField(max_length=100)
+    old = models.CharField(max_length=40, blank=True)
+    new = models.CharField(max_length=40, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+
+
 class AiScore(models.Model):
     """A saved answer of the AI check, so the same text is never sent twice."""
     key = models.CharField(max_length=64, unique=True)  # fingerprint of model + text

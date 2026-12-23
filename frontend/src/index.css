@@ -477,6 +477,7 @@ legend {
   font-family: var(--mono); font-size: 0.9rem; padding: 12px; border: 1px solid var(--line); }
 .matrix td + td { text-align: center; }
 form.new-role { flex-direction: row; align-items: center; flex-wrap: wrap; margin: 0; }
+table button:disabled { opacity: 0.35; cursor: default; }
 .votes { display: flex; gap: 8px; }
 button.vote { background: transparent; color: var(--ink); border: 1px solid var(--line); padding: 4px 12px; }
 button.vote.chosen { background: var(--ink); color: var(--bg); border-color: var(--ink); }

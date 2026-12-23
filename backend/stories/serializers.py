@@ -1,6 +1,8 @@
+import re
 import html
 import nh3
 from django.contrib.auth.models import User
+from django.utils.text import slugify
 from django.db.models import Avg
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
@@ -8,7 +10,8 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from policy import RuleError, split
 
-from .models import Role, Profile, Comment, CommentEvent, Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
+from .models import SettingChange, Role, Profile, Comment, CommentEvent, Genre, ModerationEvent, PolicyDecision, PolicyRule, Story
+from . import config
 from .moderation import rule_uses_ai
 from .rbac import LOCKED, PERMISSIONS, permissions_of, role_of, role_permissions, side
 
@@ -16,13 +19,13 @@ from .rbac import LOCKED, PERMISSIONS, permissions_of, role_of, role_permissions
 # (bold, italic, size). Quill sizes are span classes like "ql-size-large".
 ALLOWED_TAGS = {"p", "br", "strong", "em", "u", "span"}
 ALLOWED_ATTRIBUTES = {"span": {"class"}, "p": {"class"}}
-MAX_COVER_BYTES = 2 * 1024 * 1024        # 2 MB
 ALLOWED_COVER_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 def check_image(value, what):
     """The same limits for covers and avatars."""
-    if value.size > MAX_COVER_BYTES:
-        raise serializers.ValidationError(f"The {what} must be 2 MB or smaller.")
+    limit = config.get("upload.max_image_mb")
+    if value.size > limit * 1024 * 1024:
+        raise serializers.ValidationError(f"The {what} must be {limit} MB or smaller.")
     if getattr(value, "content_type", None) not in ALLOWED_COVER_TYPES:
         raise serializers.ValidationError("Use a JPEG, PNG or WEBP image.")
     return value
@@ -48,6 +51,42 @@ class GenreSerializer(serializers.ModelSerializer):
     class Meta:
         model = Genre
         fields = ["id", "name", "slug"]
+
+
+class AdminGenreSerializer(serializers.ModelSerializer):
+    story_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Genre
+        fields = ["id", "name", "slug", "story_count"]
+        read_only_fields = ["slug"]  # made from the first name, and kept so that links keep working
+
+    def get_story_count(self, genre):
+        return genre.stories.count()
+
+    def validate_name(self, name):
+        name = " ".join(name.split())
+        if not slugify(name) or not re.fullmatch(r"[\w &'-]+", name):
+            raise serializers.ValidationError("Use letters, numbers, spaces, hyphens or &.")
+        others = Genre.objects.exclude(pk=self.instance.pk if self.instance else None)
+        if others.filter(name__iexact=name).exists():
+            raise serializers.ValidationError("This genre already exists.")
+        return name
+
+    def create(self, validated_data):
+        slug = base = slugify(validated_data["name"])[:27]
+        number = 2
+        while Genre.objects.filter(slug=slug).exists():
+            slug, number = f"{base}-{number}", number + 1
+        return Genre.objects.create(slug=slug, **validated_data)
+
+
+class SettingChangeSerializer(serializers.ModelSerializer):
+    actor = serializers.CharField(source="actor.username", read_only=True, default=None)
+
+    class Meta:
+        model = SettingChange
+        fields = ["id", "actor", "what", "old", "new", "created_at"]
 
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
@@ -286,6 +325,7 @@ class ReviewSerializer(StorySerializer):
 
 class CommentSerializer(serializers.ModelSerializer):
     author_username = serializers.CharField(source="author.username", read_only=True)
+    text = serializers.CharField()  # how long it may be is a setting, checked below
     note = serializers.SerializerMethodField()
     likes = serializers.SerializerMethodField()
     dislikes = serializers.SerializerMethodField()
@@ -296,6 +336,12 @@ class CommentSerializer(serializers.ModelSerializer):
         fields = ["id", "story", "author_username", "text", "state", "note", "created_at",
                   "likes", "dislikes", "my_vote"]
         read_only_fields = ["story", "state"]
+
+    def validate_text(self, text):
+        limit = config.get("comment.max_length")
+        if len(text) > limit:
+            raise serializers.ValidationError(f"A comment can have at most {limit} characters.")
+        return text
 
     # obj.votes.all() is loaded once for the whole list (prefetch_related in the view)
     def get_likes(self, obj):

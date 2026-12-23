@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
 import ai
-from .models import Role, AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import Genre, PolicyRule, Role, AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
 import io
 import tempfile
 from unittest.mock import patch
@@ -186,7 +186,7 @@ class CoverTests(BaseTest):
 
     def test_too_large_cover_rejected(self):
         self.login_as(self.anna)
-        with patch("stories.serializers.MAX_COVER_BYTES", 10):      # pretend the limit is 10 bytes
+        with patch("stories.serializers.config.get", return_value=0):      # pretend the limit is 0 MB
             self.assertEqual(self.post_story(make_image()).status_code, 400)
 
     def test_remove_cover(self):
@@ -993,4 +993,54 @@ class RoleTests(BaseTest):
         self.assertEqual(self.give(mia, "author").status_code, 200)
         mia.refresh_from_db()
         self.assertFalse(mia.is_staff)
+
+
+class SettingsTests(BaseTest):
+    URL = "/api/admin/settings/"
+
+    def test_only_allowed_people_change_settings(self):
+        self.login_as(self.ben)
+        self.assertEqual(self.client.put(self.URL, {"recommend.count": 5}).status_code, 403)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get("/api/settings/").data["recommend.count"], 10)
+
+    def test_a_change_is_checked_saved_and_logged(self):
+        self.login_as(self.admin)
+        r = self.client.put(self.URL, {"recommend.count": 5, "upload.max_image_mb": 99}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.get("/api/settings/").data["recommend.count"], 10)  # nothing saved
+        self.assertEqual(self.client.put(self.URL, {"nonsense": 1}).status_code, 400)
+        self.assertEqual(self.client.put(self.URL, {"recommend.count": "5"}).status_code, 200)
+        self.assertEqual(self.client.get("/api/settings/").data["recommend.count"], 5)
+        log = self.client.get(self.URL + "log/").data
+        self.assertEqual([(c["old"], c["new"]) for c in log], [("10", "5")])
+
+    def test_the_comment_limit_follows_the_setting(self):
+        self.login_as(self.admin)
+        self.client.put(self.URL, {"comment.max_length": 100})
+        self.login_as(self.ben)
+        url = f"/api/stories/{self.story.pk}/comments/"
+        self.assertEqual(self.client.post(url, {"text": "a" * 101}).status_code, 400)
+        self.assertEqual(self.client.post(url, {"text": "a" * 100}).status_code, 201)
+
+    def test_genres_can_be_added_renamed_and_deleted(self):
+        self.login_as(self.admin)
+        r = self.client.post("/api/admin/genres/", {"name": "Space  Opera"})
+        self.assertEqual((r.status_code, r.data["name"], r.data["slug"]), (201, "Space Opera", "space-opera"))
+        url = f"/api/admin/genres/{r.data['id']}/"
+        self.assertEqual(self.client.post("/api/admin/genres/", {"name": "space opera"}).status_code, 400)
+        self.assertEqual(self.client.patch(url, {"name": "Space"}).status_code, 200)
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        self.assertEqual(len(self.client.get("/api/admin/settings/log/").data), 3)
+
+    def test_a_genre_in_use_is_protected(self):
+        genre = Genre.objects.create(name="Western", slug="western")
+        self.story.genres.add(genre)
+        self.login_as(self.admin)
+        url = f"/api/admin/genres/{genre.pk}/"
+        self.assertEqual(self.client.delete(url).status_code, 400)
+        PolicyRule.objects.create(name="w", text='RULE w PRIORITY 1 ON story.publish WHEN story.genres CONTAINS "Western" THEN HIDE')
+        r = self.client.patch(url, {"name": "Cowboys"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("w", r.data["detail"])
 

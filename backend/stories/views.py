@@ -13,16 +13,17 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from policy import workflow
 from policy.vocabulary import ACTIONS, EVENTS, FACTS
 
-from . import moderation, notify, recommender
+from . import config, moderation, notify, recommender
 
 from .permissions import IsNormalUser
 from .rbac import PERMISSIONS, author_can, can, permissions_of, role_of, role_permissions
-from .models import Role, UserRole, Profile, Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import Setting, SettingChange, Role, UserRole, Profile, Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
 from .serializers import (AdminStorySerializer, AdminTokenSerializer, AdminUserSerializer,
                           GenreSerializer, PolicyDecisionSerializer, PolicyRuleSerializer, RatingSerializer, RegisterSerializer,
                           StorySerializer, UserTokenSerializer,
                           ReviewSerializer, CommentSerializer, CommentReviewSerializer,
-                          VoteSerializer, ProfileSerializer, RoleSerializer)
+                          VoteSerializer, ProfileSerializer, RoleSerializer,
+                          AdminGenreSerializer, SettingChangeSerializer)
 
 class GenreListView(generics.ListAPIView):
     queryset = Genre.objects.all()
@@ -542,6 +543,94 @@ class AdminUserRoleView(APIView):
         target.save(update_fields=["is_staff"])
         UserRole.objects.update_or_create(user=target, defaults={"role": role})
         return Response(AdminUserSerializer(target).data)
+
+
+def record(request, what, old="", new=""):
+    SettingChange.objects.create(actor=request.user, what=what, old=str(old), new=str(new))
+
+
+class SettingsView(APIView):
+    """The limits, for the pages that show them."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        return Response(config.values())
+
+
+class AdminSettingsView(APIView):
+    """PUT {key: value, ...} changes settings. All values are checked before any is saved."""
+    permission_classes = [can("settings.manage")]
+
+    def get(self, request):
+        now = config.values()
+        return Response([{"key": key, "label": label, "value": now[key], "min": low, "max": high}
+                         for key, (label, _, low, high) in config.SETTINGS.items()])
+
+    @transaction.atomic
+    def put(self, request):
+        wanted, mistakes = {}, []
+        for key, raw in request.data.items():
+            if key not in config.SETTINGS:
+                raise ValidationError({"detail": f"There is no setting called {key}."})
+            label, _, low, high = config.SETTINGS[key]
+            text = str(raw).strip()
+            if not (text.isdecimal() and len(text) <= 6 and low <= int(text) <= high):
+                mistakes.append(f"{label}: use a whole number from {low} to {high}.")
+            else:
+                wanted[key] = int(text)
+        if mistakes:
+            raise ValidationError({"detail": " ".join(mistakes)})
+        before = config.values()
+        for key, value in wanted.items():
+            if value != before[key]:
+                Setting.objects.update_or_create(key=key, defaults={"value": value})
+                record(request, config.SETTINGS[key][0], before[key], value)
+        recommender.clear_cache()
+        return self.get(request)
+
+
+class AdminSettingLogView(generics.ListAPIView):
+    serializer_class = SettingChangeSerializer
+    permission_classes = [can("settings.manage")]
+
+    def get_queryset(self):
+        return SettingChange.objects.select_related("actor")[:50]
+
+
+def refuse_if_rules_name(genre):
+    """A rule such as story.genres CONTAINS "Horror" would silently stop working."""
+    names = [r.name for r in PolicyRule.objects.all() if f'"{genre.name}"' in r.text]
+    if names:
+        raise ValidationError({"detail": f"These rules use this genre, change them first: {', '.join(names)}."})
+
+
+class AdminGenreListView(generics.ListCreateAPIView):
+    queryset = Genre.objects.all()
+    serializer_class = AdminGenreSerializer
+    permission_classes = [can("settings.manage")]
+
+    def perform_create(self, serializer):
+        record(self.request, "the genre list", new=serializer.save().name)
+
+
+class AdminGenreDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
+    queryset = Genre.objects.all()
+    serializer_class = AdminGenreSerializer
+    permission_classes = [can("settings.manage")]
+
+    def perform_update(self, serializer):
+        old = serializer.instance.name
+        if serializer.validated_data.get("name", old) != old:
+            refuse_if_rules_name(serializer.instance)
+            record(self.request, "a genre name", old, serializer.save().name)
+
+    def perform_destroy(self, genre):
+        if genre.stories.exists():
+            raise ValidationError({"detail": "Stories use this genre, so it cannot be deleted. You can rename it."})
+        refuse_if_rules_name(genre)
+        record(self.request, "the genre list", old=genre.name)
+        genre.delete()
 
 
 class RecommendationView(APIView):
