@@ -136,3 +136,6 @@ Readers comment on public stories (plain text, at most 2000 characters). The sam
 The checker refuses a fact that the event does not have. A comment moves through the same state
 machine as a story, without "send back": a rejected comment can only be deleted. Each reader can
 report a comment once. After an admin approves it, only newer reports are counted.
+
+Readers can also give a comment a thumbs up or down (one each, not on their own comment). The counts
+are only shown; no rule reads them yet.

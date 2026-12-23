@@ -223,11 +223,27 @@ class ReviewSerializer(StorySerializer):
 class CommentSerializer(serializers.ModelSerializer):
     author_username = serializers.CharField(source="author.username", read_only=True)
     note = serializers.SerializerMethodField()
+    likes = serializers.SerializerMethodField()
+    dislikes = serializers.SerializerMethodField()
+    my_vote = serializers.SerializerMethodField()
 
     class Meta:
         model = Comment
-        fields = ["id", "story", "author_username", "text", "state", "note", "created_at"]
+        fields = ["id", "story", "author_username", "text", "state", "note", "created_at",
+                  "likes", "dislikes", "my_vote"]
         read_only_fields = ["story", "state"]
+
+    # obj.votes.all() is loaded once for the whole list (prefetch_related in the view)
+    def get_likes(self, obj):
+        return sum(vote.value == 1 for vote in obj.votes.all())
+
+    def get_dislikes(self, obj):
+        return sum(vote.value == -1 for vote in obj.votes.all())
+
+    def get_my_vote(self, obj):
+        request = self.context.get("request")
+        user_id = request.user.pk if request else None
+        return next((vote.value for vote in obj.votes.all() if vote.user_id == user_id), None)
 
     def get_note(self, obj):
         """The reason of a rejection, for the writer only."""
@@ -236,6 +252,10 @@ class CommentSerializer(serializers.ModelSerializer):
             return ""
         last = obj.events.last()
         return last.note if last else ""
+
+
+class VoteSerializer(serializers.Serializer):
+    value = serializers.ChoiceField(choices=[1, -1])
 
 
 class CommentEventSerializer(serializers.ModelSerializer):

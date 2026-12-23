@@ -783,3 +783,28 @@ class CommentTests(BaseTest):
         self.assertIsNone(self.client.get("/api/admin/reviews/").data[0]["held_by"])
         self.assertEqual(self.client.get("/api/admin/decisions/").data[0]["comment_text"], "Short")
 
+    def test_thumbs_up_and_down_are_counted_once_for_each_reader(self):
+        comment = self.comment()
+        url = f"/api/comments/{comment.pk}/vote/"
+        self.login_as(self.anna)
+        self.client.put(url, {"value": 1})
+        r = self.client.put(url, {"value": 1})
+        self.assertEqual((r.data["likes"], r.data["dislikes"], r.data["my_vote"]), (1, 0, 1))
+        r = self.client.put(url, {"value": -1})  # changing the vote moves it
+        self.assertEqual((r.data["likes"], r.data["dislikes"], r.data["my_vote"]), (0, 1, -1))
+        self.client.force_authenticate(user=None)
+        listed = self.client.get(f"/api/stories/{self.story.pk}/comments/").data[0]
+        self.assertEqual((listed["dislikes"], listed["my_vote"]), (1, None))
+        self.assertEqual(self.client.put(url, {"value": 1}).status_code, 401)
+        self.login_as(self.anna)
+        self.assertEqual(self.client.delete(url).data["dislikes"], 0)
+
+    def test_votes_that_are_refused(self):
+        comment = self.comment()
+        url = f"/api/comments/{comment.pk}/vote/"
+        self.assertEqual(self.client.put(url, {"value": 1}).status_code, 400)  # own comment
+        self.login_as(self.anna)
+        self.assertEqual(self.client.put(url, {"value": 5}).status_code, 400)
+        Comment.objects.filter(pk=comment.pk).update(state="hidden")
+        self.assertEqual(self.client.put(url, {"value": 1}).status_code, 404)
+

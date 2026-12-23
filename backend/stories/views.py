@@ -17,11 +17,12 @@ from policy.vocabulary import ACTIONS, EVENTS, FACTS
 from . import moderation, recommender
 
 from .permissions import IsAuthorOrReadOnly, IsNormalUser
-from .models import Comment, CommentReport, Genre, PolicyDecision, PolicyRule, Rating, Story
+from .models import Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
 from .serializers import (AdminStorySerializer, AdminTokenSerializer, AdminUserSerializer,
                           GenreSerializer, PolicyDecisionSerializer, PolicyRuleSerializer, RatingSerializer, RegisterSerializer,
                           StorySerializer, UserTokenSerializer,
-                          ReviewSerializer, CommentSerializer, CommentReviewSerializer)
+                          ReviewSerializer, CommentSerializer, CommentReviewSerializer,
+                          VoteSerializer)
 
 class GenreListView(generics.ListAPIView):
     queryset = Genre.objects.all()
@@ -291,7 +292,7 @@ class CommentListView(generics.ListCreateAPIView):
         visible = Q(state=workflow.PUBLIC)
         if self.request.user.is_authenticated:
             visible |= Q(author=self.request.user)
-        return self.story().comments.filter(visible).select_related("author")
+        return self.story().comments.filter(visible).select_related("author").prefetch_related("votes")
 
     def perform_create(self, serializer):
         story = self.story()
@@ -348,6 +349,32 @@ class CommentReportView(APIView):
             CommentReport.objects.get_or_create(comment=comment, user=request.user)
             moderation.check_comment(comment, "report.create", ai_facts)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CommentVoteView(APIView):
+    """PUT gives a thumbs up or down (or changes it), DELETE takes it back."""
+    permission_classes = [IsNormalUser]
+
+    def comment(self, pk):
+        return get_object_or_404(Comment.objects.filter(state=workflow.PUBLIC), pk=pk)
+
+    def answer(self, comment):
+        return Response(CommentSerializer(comment, context={"request": self.request}).data)
+
+    def put(self, request, pk):
+        comment = self.comment(pk)
+        if comment.author == request.user:
+            raise ValidationError({"detail": "You cannot vote on your own comment."})
+        serializer = VoteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        CommentVote.objects.update_or_create(comment=comment, user=request.user,
+                                             defaults={"value": serializer.validated_data["value"]})
+        return self.answer(comment)
+
+    def delete(self, request, pk):
+        comment = self.comment(pk)
+        CommentVote.objects.filter(comment=comment, user=request.user).delete()
+        return self.answer(comment)
 
 
 class AdminCommentQueueView(generics.ListAPIView):

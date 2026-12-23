@@ -139,6 +139,16 @@ class CommentEvent(models.Model):
         ordering = ["created_at", "id"]
 
 
+class CommentVote(models.Model):
+    """A thumbs up (1) or thumbs down (-1). Each reader has at most one on a comment."""
+    comment = models.ForeignKey(Comment, on_delete=models.CASCADE, related_name="votes")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    value = models.SmallIntegerField(choices=[(1, "up"), (-1, "down")])
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["comment", "user"], name="one_vote_each")]
+
+
 class CommentReport(models.Model):
     comment = models.ForeignKey(Comment, on_delete=models.CASCADE, related_name="reports")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")

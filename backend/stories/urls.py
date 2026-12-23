@@ -27,6 +27,7 @@ urlpatterns = [
     path("stories/<int:pk>/resubmit/", views.ResubmitView.as_view()),
     path("stories/<int:pk>/comments/", views.CommentListView.as_view()),
     path("comments/<int:pk>/", views.CommentDetailView.as_view()),
+    path("comments/<int:pk>/vote/", views.CommentVoteView.as_view()),
     path("comments/<int:pk>/report/", views.CommentReportView.as_view()),
     path("admin/comments/reviews/", views.AdminCommentQueueView.as_view()),
     path("admin/comments/<int:pk>/", views.AdminCommentDetailView.as_view()),

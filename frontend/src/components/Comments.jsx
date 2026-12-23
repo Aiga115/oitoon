@@ -52,6 +52,13 @@ export default function Comments({ storyId, canWrite }) {
     setComments((all) => all.filter((c) => c.id !== id));
   });
 
+  // Pressing the same thumb again takes the vote back.
+  const vote = (c, value) => run(async () => {
+    const address = `/comments/${c.id}/vote/`;
+    const res = c.my_vote === value ? await api.delete(address) : await api.put(address, { value });
+    setComments((all) => all.map((x) => (x.id === c.id ? res.data : x)));
+  });
+
   const report = (id) => run(async () => {
     await api.post(`/comments/${id}/report/`);
     setReported((all) => [...all, id]);
@@ -77,6 +84,17 @@ export default function Comments({ storyId, canWrite }) {
             <p className="comment-text">{c.text}</p>
           )}
           {LABELS[c.state] && <p className="error">{LABELS[c.state]} {c.note}</p>}
+          {c.state === "public" && (
+            <p className="votes">
+              {[[1, "👍", "Like", c.likes], [-1, "👎", "Dislike", c.dislikes]].map(([value, icon, label, count]) => (
+                <button key={value} className={c.my_vote === value ? "vote chosen" : "vote"}
+                  aria-label={label} aria-pressed={c.my_vote === value} title={label}
+                  disabled={!user || user === c.author_username} onClick={() => vote(c, value)}>
+                  {icon} {count}
+                </button>
+              ))}
+            </p>
+          )}
           {editing?.id !== c.id && (
             <p>
               {user === c.author_username && c.state !== "rejected" && (
