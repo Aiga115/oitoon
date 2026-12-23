@@ -24,6 +24,25 @@ export default function StoryPage() {
       .catch(() => setError("Story not found."));
   }, [id]);
 
+  // While the AI is still reading the story, look again every few seconds.
+  useEffect(() => {
+    if (!story?.analysing) return;
+    const timer = setTimeout(() => {
+      api.get(`/stories/${id}/`).then((res) => setStory(res.data)).catch(() => {});
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [story, id]);
+
+  async function answerSuggestion(genre, accept) {
+    try {
+      const res = await api.post(`/stories/${id}/suggestions/`, { genre, accept });
+      setStory(res.data);
+      setError("");
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
   async function rate(value) {
     try {
       const res = await api.put(`/stories/${id}/rating/`, { value });
@@ -79,7 +98,24 @@ export default function StoryPage() {
           This story is a draft. Only you can see it. Edit it to publish.
         </p>
       )}
-      {story.in_review && story.status !== "draft" && (
+      {story.checking && (
+        <p className="notice">
+          This story is being checked. Only you can see it until that is done, usually a few seconds.
+        </p>
+      )}
+      {isOwner && story.suggested_genres.length > 0 && (
+        <div className="notice">
+          The AI suggests these genres. Only you see this.
+          {story.suggested_genres.map((genre) => (
+            <p key={genre}>
+              <strong>{genre}</strong>{" "}
+              <button onClick={() => answerSuggestion(genre, true)}>Add</button>{" "}
+              <button className="secondary" onClick={() => answerSuggestion(genre, false)}>No thanks</button>
+            </p>
+          ))}
+        </div>
+      )}
+      {story.in_review && !story.checking && story.status !== "draft" && (
         <p className="error">
           This story is waiting for review. Only you can see it until an admin approves it.
         </p>

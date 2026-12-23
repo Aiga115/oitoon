@@ -6,6 +6,7 @@ import useSettings from "../useSettings";
 import { formatDate } from "../utils";
 
 const LABELS = {
+  checking: "Being checked. Only you can see it for a moment.",
   in_review: "Waiting for review. Only you can see it.",
   hidden: "Hidden. Only you can see it.",
   rejected: "Rejected.",
@@ -24,6 +25,15 @@ export default function Comments({ storyId, canWrite }) {
   useEffect(() => {
     api.get(url).then((res) => setComments(res.data)).catch((err) => setError(errorText(err)));
   }, [url, user]);
+
+  // While one of your comments is being checked, look again every few seconds.
+  useEffect(() => {
+    if (!comments.some((c) => c.state === "checking")) return;
+    const timer = setTimeout(() => {
+      api.get(url).then((res) => setComments(res.data)).catch(() => {});
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [comments, url]);
 
   // Every change goes through here, so errors are shown in one place.
   async function run(action) {

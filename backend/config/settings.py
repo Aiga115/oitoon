@@ -1,4 +1,5 @@
 import os
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -89,6 +90,9 @@ WSGI_APPLICATION = "config.wsgi.application"
 DATABASES = {
     "default": dj_database_url.config(default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}", conn_max_age=600)
 }
+if DATABASES["default"]["ENGINE"].endswith("sqlite3"):
+    # The background thread writes too: take the write lock at the start and wait for it.
+    DATABASES["default"]["OPTIONS"] = {"transaction_mode": "IMMEDIATE", "timeout": 20}
 
 
 
@@ -146,6 +150,8 @@ if os.getenv("AWS_STORAGE_BUCKET_NAME"):
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
 # AI toxicity check (backend/ai/). With no key it is off, and publishing works as before.
+# How AI checks run: "thread" (in the background) or "inline" (at once; the tests use this)
+AI_JOBS = os.getenv("AI_JOBS", "inline" if sys.argv[1:2] == ["test"] else "thread")
 AI_PROVIDER = os.getenv("AI_PROVIDER", "")  # "groq", "fake" (no key needed), "off" or empty
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 AI_MODEL = os.getenv("AI_MODEL", "openai/gpt-oss-20b")

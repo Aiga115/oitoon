@@ -18,5 +18,7 @@ provider = make_provider(os.getenv("AI_PROVIDER", ""), os.getenv("GROQ_API_KEY",
 if provider is None:
     sys.exit("The AI check is off. Put GROQ_API_KEY in backend/.env, or set AI_PROVIDER=fake.")
 text = " ".join(sys.argv[1:]) or "You are an idiot"
-toxicity, status = score(split_text(text), provider, {})
-print(f"service: {provider.name}\nstatus: {status}\ntoxicity: {toxicity}")
+scores, status = score(split_text(text), provider, {}, genres=["Fantasy", "Horror", "Drama"])
+print(f"service: {provider.name}\nstatus: {status}")
+for name, value in (scores or {}).items():
+    print(f"{name}: {value}")

@@ -13,7 +13,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from policy import load, workflow
 from policy.vocabulary import ACTIONS, EVENTS, FACTS
 
-from . import config, moderation, notify, recommender
+from . import config, jobs, moderation, notify, recommender
 
 from .dryrun import dry_run
 from .permissions import IsNormalUser
@@ -75,12 +75,11 @@ class StoryListCreateView(generics.ListCreateAPIView):
         return stories.order_by("-created_at")
 
     def perform_create(self, serializer):
-        ai_facts = ask_ai(serializer)
-        with transaction.atomic():  # readers never see the story before the rules have run
+        with transaction.atomic():  # readers never see the story before it has been checked
             story = serializer.save(author=self.request.user)
-            if story.status != Story.DRAFT:
-                moderation.check_publication(story, ai_facts)
-                notify.followers_of_new_story(story)
+            jobs.check_story(story)
+        jobs.start()
+        story.refresh_from_db()
 
 
 class StoryDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -90,31 +89,29 @@ class StoryDetailView(generics.RetrieveUpdateDestroyAPIView):
     
     def get_queryset(self):
         stories = Story.objects.select_related("author").prefetch_related("genres")
-        public = Q(is_published=True, in_review=False) & ~Q(status="draft")
+        public = Q(is_published=True, in_review=False, checking=False) & ~Q(status="draft")
         user = self.request.user
         if user.is_authenticated:
             return stories.filter(public | Q(author=user))   # authors also see their own drafts
         return stories.filter(public)
 
     def perform_update(self, serializer):
-        ai_facts = ask_ai(serializer)
         with transaction.atomic():
             before = what_rules_read(serializer.instance)
             was_draft = serializer.instance.status == Story.DRAFT
             story = serializer.save()
             # Check again when a draft is published or the story itself changes.
-            if story.status != Story.DRAFT and (was_draft or what_rules_read(story) != before):
-                moderation.check_publication(story, ai_facts)
+            if was_draft or what_rules_read(story) != before:
+                jobs.check_story(story)
             notify.followers_of_new_story(story)
+        jobs.start()
+        story.refresh_from_db()
 
-
-def ask_ai(serializer):
-    """The AI check for the text that is about to be saved. Drafts are never sent."""
-    def new(field, default=""):
-        return serializer.validated_data.get(field, getattr(serializer.instance, field, default))
-    if new("status", Story.DRAFT) == Story.DRAFT:
-        return {}
-    return moderation.ai_facts(new("title"), new("content"))
+    def retrieve(self, request, *args, **kwargs):
+        response = super().retrieve(request, *args, **kwargs)
+        if response.data["analysing"]:
+            jobs.start()  # in case the server restarted while the check was waiting
+        return response
 
 
 def what_rules_read(story):
@@ -226,6 +223,27 @@ class RatingView(APIView):
             return Response({"detail": "No rating to delete."}, status=status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
     
+class SuggestionView(APIView):
+    """POST {"genre": name, "accept": true or false}: the author answers an AI suggestion."""
+    permission_classes = [can("story.write")]
+
+    def post(self, request, pk):
+        name = str(request.data.get("genre", ""))
+        with transaction.atomic():
+            story = get_object_or_404(Story.objects.select_for_update(), pk=pk, author=request.user)
+            if name not in story.suggested_genres:
+                raise ValidationError({"detail": "There is no such suggestion."})
+            story.suggested_genres = [other for other in story.suggested_genres if other != name]
+            story.save(update_fields=["suggested_genres"])
+            genre = Genre.objects.filter(name=name).first()
+            if str(request.data.get("accept", "")).lower() == "true" and genre:
+                story.genres.add(genre)
+                jobs.check_story(story)  # a rule may care about this genre
+        jobs.start()
+        story.refresh_from_db()
+        return Response(StorySerializer(story, context={"request": request}).data)
+
+
 class AdminUserListView(generics.ListAPIView):
     queryset = User.objects.order_by("id")
     serializer_class = AdminUserSerializer
@@ -399,7 +417,7 @@ class CommentListView(generics.ListCreateAPIView):
     permission_classes = [author_can("comment.write")]
 
     def story(self):
-        visible = Q(is_published=True, in_review=False) & ~Q(status="draft")
+        visible = Q(is_published=True, in_review=False, checking=False) & ~Q(status="draft")
         if self.request.method == "GET" and self.request.user.is_authenticated:
             visible |= Q(author=self.request.user)
         return get_object_or_404(Story.objects.filter(visible), pk=self.kwargs["pk"])
@@ -412,15 +430,11 @@ class CommentListView(generics.ListCreateAPIView):
 
     def perform_create(self, serializer):
         story = self.story()
-        ai_facts = moderation.ai_facts("", as_html(serializer.validated_data["text"]), ["comment.create"])
         with transaction.atomic():
             comment = serializer.save(author=self.request.user, story=story)
-            moderation.check_comment(comment, "comment.create", ai_facts)
-
-
-def as_html(text):
-    """A comment is plain text. The AI check reads HTML, so each line becomes a paragraph."""
-    return "".join(f"<p>{html.escape(line)}</p>" for line in text.splitlines())
+            jobs.check_comment(comment)
+        jobs.start()
+        comment.refresh_from_db()
 
 
 class CommentDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
@@ -442,10 +456,11 @@ class CommentDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
             raise PermissionDenied("Your role does not allow writing comments.")
         if serializer.instance.state == workflow.REJECTED:
             raise ValidationError({"detail": "A rejected comment cannot be edited. Delete it and write a new one."})
-        ai_facts = moderation.ai_facts("", as_html(serializer.validated_data["text"]), ["comment.create"])
         with transaction.atomic():
             comment = serializer.save()
-            moderation.check_comment(comment, "comment.create", ai_facts)
+            jobs.check_comment(comment)
+        jobs.start()
+        comment.refresh_from_db()
 
 
 class AdminCommentDetailView(generics.DestroyAPIView):
@@ -462,7 +477,7 @@ class CommentReportView(APIView):
         comment = get_object_or_404(Comment.objects.filter(state=workflow.PUBLIC), pk=pk)
         if comment.author == request.user:
             raise ValidationError({"detail": "You cannot report your own comment."})
-        ai_facts = moderation.ai_facts("", as_html(comment.text), ["report.create"])
+        ai_facts = moderation.ai_facts("", jobs.as_html(comment.text), ["report.create"])
         with transaction.atomic():
             CommentReport.objects.get_or_create(comment=comment, user=request.user)
             moderation.check_comment(comment, "report.create", ai_facts)

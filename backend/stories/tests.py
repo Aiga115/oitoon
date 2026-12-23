@@ -2,7 +2,8 @@ from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
 import ai
-from .models import Comment, PolicyDecision, RuleVersion, Genre, PolicyRule, Role, AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
+from . import jobs
+from .models import AiJob, Setting, Comment, PolicyDecision, RuleVersion, Genre, PolicyRule, Role, AiScore, Notification, Comment, Genre, PolicyDecision, PolicyRule, Rating, Story
 import io
 import tempfile
 from unittest.mock import patch
@@ -498,7 +499,7 @@ class ModerationTests(BaseTest):
     def test_load_rules_command(self):
         PolicyRule.objects.all().delete()
         call_command("load_rules", stdout=io.StringIO())
-        self.assertEqual(PolicyRule.objects.count(), 9)
+        self.assertEqual(PolicyRule.objects.count(), 10)
         self.assertTrue(all(r.text.startswith(f"RULE {r.name} ") for r in PolicyRule.objects.all()))
 
 
@@ -653,6 +654,7 @@ class AiCheckTests(BaseTest):
         self.assertFalse(AiScore.objects.exists())
 
     def test_nothing_is_sent_when_no_rule_asks(self):
+        Setting.objects.create(key="ai.suggest_genres", value=0)
         self.rule("WHEN story.words < 1 THEN HIDE")
         self.publish("<p>You are an idiot</p>")
         self.assertFalse(AiScore.objects.exists())
@@ -1101,4 +1103,92 @@ class DryRunAndVersionTests(BaseTest):
         rule = PolicyRule.objects.create(name="t", text=old)
         self.client.patch(f"/api/admin/rules/{rule.pk}/", {"text": self.rule("story.words < 2")})
         self.assertEqual(RuleVersion.objects.get(rule=rule, number=1).text, old)
+
+
+@override_settings(AI_PROVIDER="fake", GROQ_API_KEY="")
+class BackgroundCheckTests(BaseTest):
+    TOXIC = "RULE toxic PRIORITY 1 ON story.publish WHEN ai.toxicity >= 0.85 THEN HOLD_FOR_REVIEW"
+
+    def publish(self, content, run=True):
+        """run=False: the job is queued but not done yet, as with the background thread."""
+        self.login_as(self.anna)
+        data = {"title": "New", "content": content, "status": "done"}
+        if run:
+            r = self.client.post("/api/stories/", data)
+        else:
+            with patch("stories.jobs.start"):
+                r = self.client.post("/api/stories/", data)
+        self.assertEqual(r.status_code, 201, r.data)
+        return Story.objects.get(pk=r.data["id"])
+
+    def test_a_story_waiting_for_the_ai_is_hidden_from_readers(self):
+        PolicyRule.objects.create(name="toxic", text=self.TOXIC)
+        story = self.publish("<p>A calm day</p>", run=False)
+        self.assertTrue(story.checking)
+        self.assertFalse(Story.objects.public().filter(pk=story.pk).exists())
+        self.login_as(self.ben)
+        self.assertEqual(self.client.get(f"/api/stories/{story.pk}/").status_code, 404)
+        jobs.run_pending()
+        story.refresh_from_db()
+        self.assertFalse(story.checking)
+        self.assertEqual(self.client.get(f"/api/stories/{story.pk}/").status_code, 200)
+
+    def test_without_an_ai_rule_nobody_waits(self):
+        story = self.publish("<p>A calm day</p>", run=False)
+        self.assertFalse(story.checking)
+
+    def test_a_change_during_the_check_is_checked_again(self):
+        PolicyRule.objects.create(name="toxic", text=self.TOXIC)
+        story = self.publish("<p>A calm day</p>", run=False)
+        real = jobs.moderation.analyse
+
+        def change_then_analyse(*args, **kwargs):
+            Story.objects.filter(pk=story.pk).update(content="<p>You idiot</p>")
+            jobs.moderation.analyse = real
+            return real(*args, **kwargs)
+
+        with patch.object(jobs.moderation, "analyse", change_then_analyse):
+            jobs.run_pending()
+        story.refresh_from_db()
+        self.assertTrue(story.in_review)
+        self.assertEqual(AiJob.objects.filter(status="done").count(), 2)
+
+    def test_a_job_that_keeps_crashing_does_not_keep_the_story_hidden(self):
+        PolicyRule.objects.create(name="toxic", text=self.TOXIC)
+        story = self.publish("<p>A calm day</p>", run=False)
+        with patch("stories.moderation.analyse", side_effect=RuntimeError("bug")), self.assertLogs("stories.jobs"):
+            jobs.run_pending()
+        story.refresh_from_db()
+        self.assertEqual((AiJob.objects.get().status, AiJob.objects.get().tries), ("failed", 3))
+        self.assertFalse(story.checking)
+
+    def test_spam_is_held(self):
+        PolicyRule.objects.create(name="spam", text=self.TOXIC.replace("toxic", "spam", 1).replace("ai.toxicity", "ai.spam"))
+        self.assertTrue(self.publish("<p>Click here for free money</p>").in_review)
+
+    def test_genres_are_suggested_and_the_author_decides(self):
+        Genre.objects.get_or_create(name="Horror", defaults={"slug": "horror"})
+        Genre.objects.get_or_create(name="Fantasy", defaults={"slug": "fantasy"})
+        story = self.publish("<p>A horror and fantasy night</p>")
+        self.assertEqual(sorted(story.suggested_genres), ["Fantasy", "Horror"])
+        url = f"/api/stories/{story.pk}/suggestions/"
+        self.login_as(self.ben)
+        self.assertEqual(self.client.post(url, {"genre": "Horror", "accept": True}).status_code, 404)
+        self.assertEqual(self.client.get(f"/api/stories/{story.pk}/").data["suggested_genres"], [])
+        self.login_as(self.anna)
+        self.client.post(url, {"genre": "Horror", "accept": True})
+        r = self.client.post(url, {"genre": "Fantasy", "accept": False})
+        self.assertEqual((r.data["genre_names"], r.data["suggested_genres"]), (["Horror"], []))
+
+    def test_a_comment_waits_for_the_ai_too(self):
+        PolicyRule.objects.create(name="c", text="RULE c PRIORITY 1 ON comment.create WHEN ai.toxicity >= 0.85 THEN HOLD_FOR_REVIEW")
+        self.login_as(self.ben)
+        url = f"/api/stories/{self.story.pk}/comments/"
+        with patch("stories.jobs.start"):
+            r = self.client.post(url, {"text": "You idiot"})
+        self.assertEqual(r.data["state"], "checking")
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(url).data, [])
+        jobs.run_pending()
+        self.assertEqual(Comment.objects.get().state, "in_review")
 

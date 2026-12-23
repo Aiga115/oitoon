@@ -4,6 +4,8 @@ export const ruleName = (name) => name.replaceAll("_", " ");
 
 const FACTS = {
   "ai.toxicity": ["AI toxicity", (v) => (v === null ? "no score" : `${v} (0 is fine, 1 is very toxic)`)],
+  "ai.spam": ["AI spam score", (v) => (v === null ? "no score" : `${v} (0 is fine, 1 is surely spam)`)],
+  "ai.genres": ["Genres the AI sees", (v) => v.join(", ") || "none"],
   "ai.status": ["AI check", (v) => ({
     ok: "checked the whole text",
     partial: "checked only part of the text",
@@ -35,8 +37,10 @@ export const ACTIONS = { HOLD_FOR_REVIEW: "Held for review", HIDE: "Hidden" };
 export function headline({ rule, facts, actions, byAi }) {
   const did = actions.includes("HIDE") ? "Hidden" : "Held";
   if (!byAi) return `${did} by the rule "${ruleName(rule)}"`;
-  const score = facts["ai.toxicity"];
-  return score === null || score === undefined
-    ? "Flagged because the AI check could not run"
-    : `Flagged by AI: toxicity ${score} out of 1`;
+  const toxicity = facts["ai.toxicity"];
+  const spam = facts["ai.spam"];
+  if (toxicity === null || toxicity === undefined) return "Flagged because the AI check could not run";
+  return spam > toxicity
+    ? `Flagged by AI: spam ${spam} out of 1`
+    : `Flagged by AI: toxicity ${toxicity} out of 1`;
 }

@@ -17,19 +17,23 @@ class Scripted:
         self.answers = list(answers)
         self.calls = 0
 
-    def rate(self, text, timeout):
+    def rate(self, text, timeout, genres=()):
         self.calls += 1
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        if isinstance(answer, dict):
+            return answer
+        return {"toxicity": answer, "spam": 0.0, "genres": {name: answer for name in genres}}
 
 
 BUSY = ProviderError("busy", retry=True)
 
 
 def run(chunks, provider, cache=None, **options):
-    return score(chunks, provider, {} if cache is None else cache, sleep=lambda s: None, **options)
+    """(toxicity, status), which is what most tests look at."""
+    scores, status = score(chunks, provider, {} if cache is None else cache, sleep=lambda s: None, **options)
+    return scores and scores["toxicity"], status
 
 
 class ChunkTests(unittest.TestCase):
@@ -72,26 +76,47 @@ class ScorerTests(unittest.TestCase):
         self.assertEqual(provider.calls, 0)
 
 
+class AggregationTests(unittest.TestCase):
+    def rate(self, toxicity, spam, fantasy):
+        return {"toxicity": toxicity, "spam": spam, "genres": {"Fantasy": fantasy}}
+
+    def test_worst_toxicity_and_spam_but_average_genres(self):
+        provider = Scripted(self.rate(0.1, 0.9, 1.0), self.rate(0.5, 0.0, 0.0))
+        scores, _ = score(["a" * 30, "b" * 10], provider, {}, genres=["Fantasy"])
+        self.assertEqual(scores, {"toxicity": 0.5, "spam": 0.9, "genres": {"Fantasy": 0.75}})
+
+    def test_a_saved_score_without_the_genres_is_asked_again(self):
+        cache, provider = {}, Scripted(0.3, 0.3)
+        score(["a"], provider, cache)
+        score(["a"], provider, cache, genres=["Fantasy"])
+        score(["a"], provider, cache)
+        self.assertEqual(provider.calls, 2)
+
+
 def groq_reply(content):
     return io.BytesIO(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
 
 
 class ProviderTests(unittest.TestCase):
     def test_fake(self):
-        self.assertGreater(FakeProvider().rate("You IDIOT!", 1), 0.9)
-        self.assertLess(FakeProvider().rate("A calm day", 1), 0.1)
+        self.assertGreater(FakeProvider().rate("You IDIOT!", 1)["toxicity"], 0.9)
+        self.assertLess(FakeProvider().rate("A calm day", 1)["toxicity"], 0.1)
+        self.assertGreater(FakeProvider().rate("Click for free money", 1)["spam"], 0.9)
 
     def test_which_provider(self):
         self.assertIsNone(make_provider("", "", "m"))
         self.assertIsNone(make_provider("off", "key", "m"))
         self.assertIsInstance(make_provider("", "key", "m"), GroqProvider)
 
-    def test_groq_reads_the_score(self):
-        with patch("urllib.request.urlopen", return_value=groq_reply('{"toxicity": 0.8}')):
-            self.assertEqual(GroqProvider("k", "m").rate("text", 1), 0.8)
+    def test_groq_reads_the_scores(self):
+        answer = '{"toxicity": 0.8, "spam": 0.1, "genres": {"Horror": 0.6, "Made up": 1}}'
+        with patch("urllib.request.urlopen", return_value=groq_reply(answer)):
+            self.assertEqual(GroqProvider("k", "m").rate("text", 1, ["Horror", "Drama"]),
+                             {"toxicity": 0.8, "spam": 0.1, "genres": {"Horror": 0.6, "Drama": 0.0}})
 
     def test_groq_refuses_a_strange_answer(self):
-        for content in ("no idea", '{"toxicity": 7}', '{"toxicity": "high"}', "[1]"):
+        for content in ("no idea", '{"toxicity": 7, "spam": 0}', '{"toxicity": "high", "spam": 0}',
+                        '{"toxicity": 0.5}', "[1]"):
             with patch("urllib.request.urlopen", return_value=groq_reply(content)):
                 with self.assertRaises(ProviderError):
                     GroqProvider("k", "m").rate("text", 1)

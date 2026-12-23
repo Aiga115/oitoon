@@ -131,6 +131,19 @@ class StorySerializer(serializers.ModelSerializer):
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     state = serializers.CharField(read_only=True)
     moderation_note = serializers.SerializerMethodField()
+    suggested_genres = serializers.SerializerMethodField()
+    analysing = serializers.SerializerMethodField()
+
+    def get_suggested_genres(self, obj):
+        request = self.context.get("request")
+        return obj.suggested_genres if request and request.user == obj.author else []
+
+    def get_analysing(self, obj):
+        """True while the AI has not finished with this story. Only the author is told."""
+        request = self.context.get("request")
+        if not request or request.user != obj.author:
+            return False
+        return obj.jobs.filter(status__in=["pending", "running"]).exists()
     
     def validate_cover(self, value):
         if value is None:                       # None means "remove the cover"
@@ -145,9 +158,9 @@ class StorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Story
         fields = ["id", "title", "content", "cover", "status", "status_label", "genres", "genre_names",
-                  "author_username", "is_published", "in_review", "state", "moderation_note", "created_at", "updated_at", "excerpt",
+                  "author_username", "is_published", "in_review", "state", "checking", "analysing", "suggested_genres", "moderation_note", "created_at", "updated_at", "excerpt",
                   "average_rating", "rating_count", "my_rating"]
-        read_only_fields = ["is_published", "in_review", "created_at", "updated_at"]
+        read_only_fields = ["is_published", "in_review", "checking", "created_at", "updated_at"]
     
     def get_moderation_note(self, obj):
         """The admin's reason, or the author's answer. Only those two sides may read it."""
