@@ -61,7 +61,6 @@ export default function ChapterReader({ story }) {
           <span className="meta">{percent}% read</span>
         </div>
       )}
-      {many && arrows}
       {many && chapters[at].title && <h2>{chapters[at].title}</h2>}
       <div className="ql-snow story-body">
         <div className="ql-editor" dangerouslySetInnerHTML={{ __html: chapters[at].content }} />
