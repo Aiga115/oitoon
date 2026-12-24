@@ -49,6 +49,8 @@ User ||--o{ Follow : follower, author
 User ||--o{ Notification
 Story ||--o{ Notification
 User ||--o| UserRole
+User ||--o{ CommentVote
+User ||--o{ CommentReport
 Role ||--o{ UserRole
 Story |o--o{ AiJob
 Comment |o--o{ AiJob

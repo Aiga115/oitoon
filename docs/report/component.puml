@@ -30,6 +30,8 @@ V --> C
 M --> PO
 M --> AI
 M --> N
+J --> N
+V --> N
 J --> M
 AI --> G : HTTPS
 V --> ORM

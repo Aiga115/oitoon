@@ -32,6 +32,8 @@ class FakeProvider {
   rate(text, timeout, genres)
 }
 class "jobs" as J {
+  check_story(story)
+  check_comment(comment)
   submit()
   run_pending()
 }
