@@ -1,0 +1,31 @@
+@startuml
+left to right direction
+skinparam shadowing false
+skinparam monochrome true
+skinparam dpi 170
+actor "Moderator" as M
+actor "Administrator" as A
+A -|> M
+rectangle "Oitoon Release 2: staff" {
+  usecase "Approve or reject\nheld content" as AP
+  usecase "Delete any comment" as DC
+  usecase "Manage stories" as MS
+  usecase "Read the rule log" as LOG
+  usecase "Write and change rules" as RU
+  usecase "Test a rule on\nexisting content" as T
+  usecase "See rule versions" as VER
+  usecase "Manage roles and\ngive them to people" as RO
+  usecase "Manage users" as U
+  usecase "Change limits, genres\nand languages" as SET
+}
+M -- AP
+M -- DC
+M -- MS
+M -- LOG
+A -- RU
+A -- RO
+A -- U
+A -- SET
+T ..> RU : <<extend>>
+VER ..> RU : <<extend>>
+@enduml

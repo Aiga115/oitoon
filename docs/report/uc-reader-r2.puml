@@ -1,0 +1,44 @@
+@startuml
+left to right direction
+skinparam shadowing false
+skinparam monochrome true
+skinparam dpi 170
+actor "Reader" as R
+actor "Author" as A
+actor "AI service" as AI
+A -|> R
+rectangle "Oitoon Release 2: reader and author" {
+  usecase "Comment on a story" as C
+  usecase "Reply to a comment" as RP
+  usecase "Vote on a comment" as V
+  usecase "Report a comment" as REP
+  usecase "Follow an author" as F
+  usecase "Read notifications" as N
+  usecase "Edit own profile" as P
+  usecase "Read chapter by chapter" as CH
+  usecase "Filter stories by language" as L
+  usecase "Write chapters and\nchoose languages" as W
+  usecase "Set the date of\nthe next chapter" as D
+  usecase "Accept suggested genres" as G
+  usecase "Send a rejected\nstory back" as S
+  usecase "Check text\nwith rules" as CHK
+}
+R -- C
+R -- RP
+R -- V
+R -- REP
+R -- F
+R -- N
+R -- P
+R -- CH
+R -- L
+A -- W
+A -- D
+A -- G
+A -- S
+C ..> CHK : <<include>>
+RP ..> CHK : <<include>>
+REP ..> CHK : <<include>>
+W ..> CHK : <<include>>
+CHK -- AI
+@enduml
