@@ -1,0 +1,24 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+start
+if (What happened?) then (comment written or edited)
+  if (A rule needs the AI?) then (yes)
+    :Hide as "checking" and queue an AI job;
+    :Worker gets the scores;
+  endif
+  :Run comment.create rules;
+else (comment reported)
+  :Save one report per reader;
+  :Count reports since the last approval;
+  :Run report.create rules\n(AI score is normally already saved);
+endif
+if (A rule is true?) then (yes)
+  :Hold or hide through the state machine;
+  :Log the decision and tell the writer;
+else (no)
+  :Comment stays as it is;
+endif
+stop
+@enduml

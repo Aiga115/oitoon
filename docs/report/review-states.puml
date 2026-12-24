@@ -1,0 +1,17 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+hide empty description
+[*] --> Public
+Public --> InReview : hold [rules]
+Public --> Hidden : hide [rules, admin]
+InReview --> Public : approve [admin]
+InReview --> Rejected : reject [admin, reason]
+InReview --> Hidden : hide [rules, admin]
+Rejected --> InReview : resubmit [author]
+Rejected --> Public : restore [admin]
+Rejected --> Hidden : hide [rules]
+Hidden --> Public : restore [admin]
+state "In review" as InReview
+@enduml

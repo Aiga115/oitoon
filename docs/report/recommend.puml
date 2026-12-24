@@ -1,0 +1,25 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+start
+:Read the reader's ratings;
+if (At least the minimum (3)?) then (no)
+  :Show top-rated stories;
+  stop
+endif
+:Candidates = public stories not written\nand not rated by the reader;
+fork
+  :Ratings score\n(item-based collaborative filtering);
+fork again
+  :Text score\n(TF-IDF and cosine similarity);
+end fork
+:Scale both scores to -1..1;
+:w = ratings / (ratings + 5)\nscore = w x ratings score + (1 - w) x text score;
+if (Any positive score?) then (yes)
+  :Show the best 10;
+else (no)
+  :Show top-rated stories;
+endif
+stop
+@enduml

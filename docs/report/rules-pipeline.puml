@@ -1,0 +1,27 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+start
+:Administrator writes a rule as text;
+:Tokenizer splits the text into tokens;
+:Parser builds a syntax tree;
+:Checker tests names and types;
+if (Any mistake?) then (yes)
+  :Show the message with line and column;
+  stop
+else (no)
+  :Save the rule and a new version;
+endif
+:An event happens\n(publish, comment or report);
+:Collect the facts;
+:Evaluator walks the tree of each active rule;
+if (Any rule true?) then (no)
+  :Publish as usual;
+else (yes)
+  :Pick the winner:\nhighest priority, then strictest action;
+  :Hold or hide;
+  :Save the decision, the rules and the facts;
+endif
+stop
+@enduml

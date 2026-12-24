@@ -1,0 +1,29 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+start
+:Turn title and story into plain paragraphs;
+:Pack into pieces of at most 2000 characters;
+while (Another piece?) is (yes)
+  :Fingerprint = SHA-256 of model name + piece;
+  if (Score already saved?) then (no)
+    if (Service still working?) then (yes)
+      :Ask the model (up to 3 tries, within the time budget);
+      if (Answer valid?) then (yes)
+        :Save the score;
+      else (no)
+        :Stop asking the service;
+      endif
+    endif
+  endif
+endwhile (no)
+if (Any piece rated?) then (no)
+  :ai.status = unavailable;
+else (yes)
+  :toxicity and spam = highest piece\ngenres = average weighted by length;
+  :ai.status = ok or partial;
+endif
+:Give the facts to the rules;
+stop
+@enduml

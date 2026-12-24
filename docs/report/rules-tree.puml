@@ -1,0 +1,42 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+abstract class Node {
+  line
+  column
+}
+class Rule {
+  name
+  priority
+  event
+}
+class Logic {
+  operator : AND or OR
+}
+class Not
+class Compare {
+  operator
+}
+class Fact {
+  name
+}
+class Literal {
+  value
+}
+class Action {
+  name
+}
+Node <|-- Rule
+Node <|-- Logic
+Node <|-- Not
+Node <|-- Compare
+Node <|-- Fact
+Node <|-- Literal
+Node <|-- Action
+Rule --> "1" Node : condition
+Rule *--> "1..*" Action : actions
+Logic *--> "2..*" Node : operands
+Not *--> "1" Node : operand
+Compare *--> "2" Node : left, right
+@enduml

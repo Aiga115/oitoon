@@ -1,0 +1,28 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+actor Author
+participant "Web API" as API
+database Database as DB
+participant "Worker thread" as W
+participant "AI service" as AI
+Author -> API : publish story
+alt an active rule reads an ai. fact
+  API -> DB : save story as "checking" (hidden)
+else no rule needs the AI
+  API -> API : run the rules now
+end
+API -> DB : save AiJob (pending)
+API -> W : wake
+API --> Author : saved
+W -> DB : claim oldest job (running)
+W -> AI : rate each new piece
+AI --> W : scores
+W -> DB : save scores
+alt text changed meanwhile
+  W -> DB : new job
+else
+  W -> DB : run rules, publish, hold or hide
+end
+@enduml
