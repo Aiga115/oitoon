@@ -1,0 +1,50 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+hide circle
+class "moderation" as M {
+  check_publication(story)
+  check_comment(comment, event)
+  move(story, action, role)
+  analyse(title, content)
+}
+class "policy.evaluator" as E {
+  evaluate(rules, event, facts)
+}
+class "policy.parser" as P {
+  parse(text)
+}
+class "policy.checker" as CH {
+  check(rules)
+}
+class "policy.workflow" as W {
+  TRANSITIONS
+  apply(state, action, role, note)
+}
+class "ai.scorer" as S {
+  score(chunks, provider, cache)
+}
+class GroqProvider {
+  rate(text, timeout, genres)
+}
+class FakeProvider {
+  rate(text, timeout, genres)
+}
+class "jobs" as J {
+  submit()
+  run_pending()
+}
+class "rbac" as RB {
+  permissions_of(user)
+  can(code)
+}
+M --> E
+M --> P
+M --> CH
+M --> W
+M --> S
+S --> GroqProvider
+S --> FakeProvider
+J --> M
+@enduml

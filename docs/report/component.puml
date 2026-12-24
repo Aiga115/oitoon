@@ -1,0 +1,41 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+node "Browser" {
+  [React pages and components] as P
+  [api.js] as JS
+}
+package "Django backend (one program)" {
+  [REST views and serializers] as V
+  [Permissions (rbac)] as RB
+  [Moderation] as M
+  [policy: rule language\nand state machine] as PO
+  [ai: pieces, scorer,\nproviders] as AI
+  [Background jobs] as J
+  [Notifications] as N
+  [Recommender\nand text similarity] as R
+  [Settings (config)] as C
+  [Django ORM models] as ORM
+}
+database "PostgreSQL" as DB
+cloud "Groq AI service" as G
+P --> JS
+JS --> V : HTTPS, JSON
+V --> RB
+V --> M
+V --> J
+V --> R
+V --> C
+M --> PO
+M --> AI
+M --> N
+J --> M
+AI --> G : HTTPS
+V --> ORM
+M --> ORM
+J --> ORM
+R --> ORM
+N --> ORM
+ORM --> DB
+@enduml

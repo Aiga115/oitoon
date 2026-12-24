@@ -1,0 +1,30 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+node "User's device" {
+  [Web browser]
+}
+node "Vercel" {
+  [React static files]
+}
+node "Render (Docker container)" {
+  [Gunicorn: 1 process, 4 threads\nDjango API] as API
+  [AI worker thread] as W
+}
+database "Neon\nPostgreSQL" as DB
+cloud "Groq API" as G
+node "GitHub" {
+  [Repository]
+  [Actions: tests, build,\nDocker images] as CI
+}
+[Web browser] --> [React static files] : HTTPS, load pages
+[Web browser] --> API : HTTPS, REST
+API --> DB : SQL over TLS
+W --> DB
+W --> G : HTTPS
+API ..> W : starts
+[Repository] --> CI : every push
+[Repository] ..> [React static files] : deploy main
+[Repository] ..> API : deploy main
+@enduml

@@ -1,0 +1,56 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam dpi 150
+hide circle
+hide empty members
+left to right direction
+entity User
+entity Profile
+entity Story
+entity Chapter
+entity Genre
+entity Language
+entity Rating
+entity Comment
+entity CommentVote
+entity CommentReport
+entity CommentEvent
+entity ModerationEvent
+entity PolicyRule
+entity RuleVersion
+entity PolicyDecision
+entity Follow
+entity Notification
+entity Role
+entity UserRole
+entity AiJob
+entity AiScore
+entity Setting
+entity SettingChange
+User ||--o| Profile
+User ||--o{ Story
+User ||--o{ Rating
+Story ||--o{ Rating
+Story ||--o{ Chapter
+Story }o--o{ Genre
+Story }o--o{ Language
+Story ||--o{ Comment
+User ||--o{ Comment
+Comment ||--o{ Comment : reply
+Comment ||--o{ CommentVote
+Comment ||--o{ CommentReport
+Comment ||--o{ CommentEvent
+Story ||--o{ ModerationEvent
+PolicyRule ||--o{ RuleVersion
+Story ||--o{ PolicyDecision
+Comment |o--o{ PolicyDecision
+User ||--o{ Follow : follower, author
+User ||--o{ Notification
+Story ||--o{ Notification
+User ||--o| UserRole
+Role ||--o{ UserRole
+Story |o--o{ AiJob
+Comment |o--o{ AiJob
+User |o--o{ SettingChange
+@enduml
