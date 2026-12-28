@@ -30,7 +30,7 @@ export default function Navbar() {
       {user && <Link to="/notifications">Notifications{unread > 0 && ` (${unread})`}</Link>}
       {admin && can("user.manage") && <Link to="/admin/users">Users</Link>}
       {admin && can("story.manage") && <Link to="/admin/stories">Stories</Link>}
-      {admin && can("review.decide") && <Link to="/admin/reviews">Review</Link>}
+      {admin && can("review.decide") && <Link to="/admin/reviews">Moderation</Link>}
       {admin && can("policy.edit") && <Link to="/admin/rules">Rules</Link>}
       {admin && can("log.view") && <Link to="/admin/log">Rule log</Link>}
       {admin && can("role.manage") && <Link to="/admin/roles">Roles</Link>}

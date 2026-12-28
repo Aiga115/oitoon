@@ -10,6 +10,7 @@ FACTS = {
     "comment.words": NUMBER,
     "reports.count": NUMBER,  # reports on the comment since an admin last approved it
     "story.genres": TEXT_LIST,
+    "story.copy_percent": NUMBER,  # 0 to 100: likeness to an earlier story of another author
     "author.story_count": NUMBER,  # earlier public stories
     "author.account_age_days": NUMBER,
     "author.average_rating": NUMBER,  # missing while the author has no ratings
@@ -23,6 +24,7 @@ FACTS = {
 ONLY_IN = {
     "story.words": {"story.publish"},
     "story.genres": {"story.publish"},
+    "story.copy_percent": {"story.publish"},
     "ai.genres": {"story.publish"},
     "comment.words": {"comment.create", "report.create"},
     "reports.count": {"report.create"},

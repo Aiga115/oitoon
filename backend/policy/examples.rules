@@ -41,3 +41,8 @@ THEN HOLD_FOR_REVIEW
 RULE spam_story PRIORITY 80 ON story.publish
 WHEN ai.spam >= 0.85
 THEN HOLD_FOR_REVIEW
+
+# A story that looks copied from another author is compared by a person.
+RULE copied_story PRIORITY 90 ON story.publish
+WHEN story.copy_percent >= 60
+THEN HOLD_FOR_REVIEW

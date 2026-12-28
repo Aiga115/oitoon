@@ -26,7 +26,8 @@ export default function AdminLogPage() {
               </td>
               <td>{e.comment_author ?? e.author_username}</td>
               <td>
-                <strong>{headline({ rule: e.winner, facts: e.facts, actions: e.actions, byAi: e.by_ai })}</strong>
+                <strong>{headline({ rule: e.winner, facts: e.facts, actions: e.actions, byAi: e.by_ai,
+                  reasons: e.reasons, source: e.source_title })}</strong>
                 {e.by_ai && <div>Rule: {ruleName(e.winner)}</div>}
                 {e.matched.length > 1 && <div>Also true: {e.matched.filter((m) => m !== e.winner).map(ruleName).join(", ")}</div>}
               </td>

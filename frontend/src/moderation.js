@@ -14,6 +14,7 @@ const FACTS = {
   "story.words": ["Words in the story", String],
   "comment.words": ["Words in the comment", String],
   "reports.count": ["Reports from readers", String],
+  "story.copy_percent": ["Likeness to another author's story", (v) => `${v}%`],
   "story.genres": ["Genres", (v) => v.join(", ") || "none"],
   "author.story_count": ["Author's earlier stories", String],
   "author.account_age_days": ["Account age", (v) => (v === 0 ? "less than a day" : v === 1 ? "1 day" : `${v} days`)],
@@ -33,9 +34,23 @@ export function factRows(facts) {
 
 export const ACTIONS = { HOLD_FOR_REVIEW: "Held for review", HIDE: "Hidden" };
 
-// One line that says why. decision = { rule, facts, actions, byAi }
-export function headline({ rule, facts, actions, byAi }) {
+// The kinds of item a moderator sees: the label and what to do about it.
+export const REASONS = {
+  copy: { label: "Possible copy", check: "compare the two stories. Did this author copy the text of the other one?" },
+  toxic: { label: "Toxic language", check: "is the text insulting, hateful or threatening?" },
+  spam: { label: "Spam", check: "is it advertising, a scam or meaningless repetition?" },
+  reported: { label: "Reported by readers", check: "why could readers have reported it? Does it break the rules of the site?" },
+  no_ai: { label: "AI could not check", check: "the automatic check did not run, so read the text yourself." },
+  rule: { label: "Caught by a site rule", check: "open the details to see which rule, then read the text." },
+};
+
+export const reasonsOf = (held) => (held?.reasons?.length ? held.reasons : ["rule"]);
+
+// One line that says why. decision = { rule, facts, actions, byAi, reasons, source }
+export function headline({ rule, facts, actions, byAi, reasons, source }) {
   const did = actions.includes("HIDE") ? "Hidden" : "Held";
+  if (reasons?.[0] === "copy")
+    return `${did} as a possible copy: ${facts["story.copy_percent"]}% like ${source ? `"${source}"` : "another story"}`;
   if (!byAi) return `${did} by the rule "${ruleName(rule)}"`;
   const toxicity = facts["ai.toxicity"];
   const spam = facts["ai.spam"];

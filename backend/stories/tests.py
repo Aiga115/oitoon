@@ -503,7 +503,7 @@ class ModerationTests(BaseTest):
     def test_load_rules_command(self):
         PolicyRule.objects.all().delete()
         call_command("load_rules", stdout=io.StringIO())
-        self.assertEqual(PolicyRule.objects.count(), 10)
+        self.assertEqual(PolicyRule.objects.count(), 11)
         self.assertTrue(all(r.text.startswith(f"RULE {r.name} ") for r in PolicyRule.objects.all()))
 
 
@@ -528,14 +528,14 @@ class RulePageTests(BaseTest):
         wrong = "\n\n" + LONG_FIRST.replace("story.words", "story.wrods")
         self.assertIn("line 4", str(self.add(wrong).data["text"]))
         self.assertEqual(self.add(LONG_FIRST + "\n" + BANNED).status_code, 400)
-        self.assertEqual(PolicyRule.objects.count(), 0)
+        self.assertEqual(PolicyRule.objects.exclude(name="copied_story").count(), 0)
         self.add()
         self.assertIn("already a rule", str(self.add().data["text"]))
 
     def test_check_does_not_save(self):
         r = self.client.post("/api/admin/rules/check/", {"text": BANNED}, format="json")
         self.assertEqual((r.status_code, r.data["name"]), (200, "too_short"))
-        self.assertEqual(PolicyRule.objects.count(), 0)
+        self.assertEqual(PolicyRule.objects.exclude(name="copied_story").count(), 0)
 
     def test_words_and_log(self):
         self.assertIn("story.words", self.client.get("/api/admin/rules/words/").data["facts"])
@@ -1419,3 +1419,70 @@ class PaginationTests(BaseTest):
         self.assertEqual((data["count"], data["pages"]), (3, 2))  # replies do not count
         self.assertEqual([c["text"] for c in data["results"]], ["one", "two", "reply"])
         self.assertEqual([c["text"] for c in self.client.get(url + "?page=2").data["results"]], ["three"])
+
+
+class CopyTests(BaseTest):
+    """A story copied from another author waits for a moderator. The rule comes with a migration."""
+    TEXT = ("Aida walked along the shore of Issyk-Kul before sunrise and counted the boats that "
+            "had not come home. Her grandfather used to say that the lake keeps what it wants "
+            "and returns the rest in spring. She did not believe him until the morning she found "
+            "his old blue cap floating beside the pier, dry on top and cold underneath.")
+
+    def publish(self, user, text, title="t"):
+        self.login_as(user)
+        r = self.client.post("/api/stories/", {"title": title, "content": f"<p>{text}</p>"})
+        self.assertEqual(r.status_code, 201, r.data)
+        return Story.objects.get(pk=r.data["id"])
+
+    def test_a_copy_with_small_changes_is_held_and_can_be_compared(self):
+        original = self.publish(self.anna, self.TEXT, "The cap")
+        self.assertEqual(original.state, "public")
+        copy = self.publish(self.ben, self.TEXT.replace("Aida", "Dana").replace("blue", "red"), "Mine")
+        self.assertEqual(copy.state, "in_review")
+        decision = copy.decisions.get()
+        self.assertEqual((decision.winner, decision.source), ("copied_story", original))
+        self.assertGreaterEqual(decision.facts["story.copy_percent"], 60)
+
+        self.login_as(self.admin)
+        waiting = self.client.get("/api/admin/reviews/").data[0]["held_by"]
+        self.assertEqual((waiting["reasons"], waiting["source"]["title"]), (["copy"], "The cap"))
+        r = self.client.get(f"/api/admin/stories/{copy.pk}/compare/")
+        self.assertEqual(r.data["source"]["author"], "anna")
+        shared = [piece for p in r.data["story"]["paragraphs"] for piece, same in p if same]
+        self.assertIn("counted the boats that had not come home", " ".join(shared))
+        self.assertNotIn("Dana", " ".join(shared))
+        self.login_as(self.ben)
+        self.assertEqual(self.client.get(f"/api/admin/stories/{copy.pk}/compare/").status_code, 403)
+
+    def test_own_stories_same_topic_and_short_texts_are_not_copies(self):
+        self.publish(self.anna, self.TEXT)
+        self.assertEqual(self.publish(self.anna, self.TEXT).state, "public")
+        other = ("The lake was quiet when the fishermen returned, and nobody on the pier spoke about "
+                 "the boats. Aida sold tea to tourists all summer and only in winter thought about "
+                 "her grandfather, who had taught her to swim near the old wooden steps by the school.")
+        self.assertEqual(self.publish(self.ben, other).state, "public")
+        short = "Once upon a time there was a small house by the sea and nobody lived there."
+        self.publish(self.anna, short)
+        self.assertEqual(self.publish(self.ben, short).state, "public")
+
+    def test_editing_the_original_later_does_not_hold_it(self):
+        original = self.publish(self.anna, self.TEXT)
+        copy = self.publish(self.ben, self.TEXT)
+        self.login_as(self.admin)
+        self.client.post(f"/api/admin/stories/{copy.pk}/approve/")
+        self.login_as(self.anna)
+        self.client.put(f"/api/stories/{original.pk}/", {"title": "t", "content": f"<p>{self.TEXT} The end.</p>"})
+        original.refresh_from_db()
+        self.assertEqual(original.state, "public")
+
+    def test_the_admin_sets_the_limit_in_the_rule_and_can_try_it_first(self):
+        rule = PolicyRule.objects.get(name="copied_story")
+        rule.text = rule.text.replace(">= 60", ">= 100")
+        rule.save()
+        self.publish(self.anna, self.TEXT)
+        self.assertEqual(self.publish(self.ben, self.TEXT.replace("Aida", "Dana")).state, "public")
+        self.login_as(self.admin)
+        r = self.client.post("/api/admin/rules/test/",
+                             {"text": rule.text.replace(">= 100", ">= 60"), "id": rule.pk})
+        self.assertEqual(r.data["matched"], 1, r.data)
+
