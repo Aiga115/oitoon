@@ -513,3 +513,12 @@ button.vote:disabled { cursor: default; }
 .profile-form input:not([type="checkbox"]), .profile-form textarea { display: block; box-sizing: border-box;
   width: min(420px, 100%); margin-top: 4px; }
 .profile-form textarea { font-family: var(--mono); font-size: 0.9rem; padding: 12px; border: 1px solid var(--line); }
+
+nav.pager {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+nav.pager button:disabled { opacity: 0.35; cursor: default; pointer-events: none; }

@@ -15,6 +15,7 @@ SETTINGS = {
     "upload.max_image_mb": ("Largest cover or avatar image, in MB", 2, 1, 10),
     "ai.suggest_genres": ("Suggest genres with AI (1 = yes, 0 = no)", 1, 0, 1),
     "ai.genre_min_percent": ("How sure the AI must be to suggest a genre, in percent", 60, 1, 100),
+    "list.page_size": ("Items shown on one page of a long list", 12, 1, 100),
     "comment.max_length": ("Longest comment, in characters", 2000, 100, 10000),
 }
 

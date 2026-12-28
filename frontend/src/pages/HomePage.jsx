@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
-import api from "../api";
+import { useState } from "react";
 import Hero from "../components/Hero";
 import StoryTile from "../components/StoryTile";
 import useGenres from "../useGenres";
 import useLanguages from "../useLanguages";
+import Pager from "../components/Pager";
+import usePaged from "../usePaged";
 
 export default function HomePage() {
   const genres = useGenres();
@@ -14,19 +15,14 @@ export default function HomePage() {
   const [language, setLanguage] = useState("");
   const [status, setStatus] = useState("");
   const [sort, setSort] = useState("newest");
-  const [stories, setStories] = useState(null); // null = still loading
 
-  useEffect(() => {
-    const params = { sort };
-    if (applied) params.search = applied;
-    if (genre) params.genre = genre;
-    if (status) params.status = status;
-    if (language) params.language = language;
-    api
-      .get("/stories/", { params })
-      .then((res) => setStories(res.data))
-      .catch(() => setStories([]));
-  }, [applied, genre, language, status, sort]);
+  const params = { sort };
+  if (applied) params.search = applied;
+  if (genre) params.genre = genre;
+  if (status) params.status = status;
+  if (language) params.language = language;
+  const { data, error, setPage } = usePaged("/stories/", params);
+  const stories = data?.results;
 
   function clearFilters() {
     setSearch("");
@@ -99,7 +95,8 @@ export default function HomePage() {
         )}
       </form>
 
-      {stories === null && <p>Loading...</p>}
+      {error && <p className="error">{error}</p>}
+      {!data && !error && <p>Loading...</p>}
       {stories && stories.length === 0 && (
         <p>{filtering ? "No stories match your search." : "No stories yet."}</p>
       )}
@@ -110,6 +107,7 @@ export default function HomePage() {
           ))}
         </div>
       )}
+      <Pager data={data} onPage={setPage} />
     </div>
   );
 }

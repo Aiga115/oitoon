@@ -1,19 +1,13 @@
-import { useEffect, useState } from "react";
-import api from "../api";
 import Hero from "../components/Hero";
 import StoryTile from "../components/StoryTile";
+import Pager from "../components/Pager";
+import usePaged from "../usePaged";
 
 export default function MyStoriesPage() {
-  const [stories, setStories] = useState(null);
+  const { data, error, setPage } = usePaged("/stories/", { mine: 1 });
 
-  useEffect(() => {
-    api
-      .get("/stories/", { params: { mine: 1 } })
-      .then((res) => setStories(res.data))
-      .catch(() => setStories([]));
-  }, []);
-
-  if (stories === null) return <p>Loading...</p>;
+  if (!data) return error ? <p className="error">{error}</p> : <p>Loading...</p>;
+  const stories = data.results;
 
   return (
     <div>
@@ -24,6 +18,7 @@ export default function MyStoriesPage() {
           <StoryTile key={s.id} story={s} />
         ))}
       </div>
+      <Pager data={data} onPage={setPage} />
     </div>
   );
 }

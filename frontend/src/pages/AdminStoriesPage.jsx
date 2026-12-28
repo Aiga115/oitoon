@@ -1,20 +1,19 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import api, { errorText } from "../api";
 import { formatDate } from "../utils";
+import Pager from "../components/Pager";
+import usePaged from "../usePaged";
 
 export default function AdminStoriesPage() {
-  const [stories, setStories] = useState([]);
+  const { data, setData, error: loadError, setPage, reload } = usePaged("/admin/stories/");
+  const stories = data?.results ?? [];
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    api.get("/admin/stories/").then((res) => setStories(res.data)).catch((err) => setError(errorText(err)));
-  }, []);
 
   async function togglePublished(s) {
     try {
       const res = await api.patch(`/admin/stories/${s.id}/`, { is_published: !s.is_published });
-      setStories(stories.map((x) => (x.id === s.id ? res.data : x)));
+      setData({ ...data, results: stories.map((x) => (x.id === s.id ? res.data : x)) });
       setError("");
     } catch (err) {
       setError(errorText(err));
@@ -25,7 +24,7 @@ export default function AdminStoriesPage() {
     if (!window.confirm(`Delete "${s.title}"?`)) return;
     try {
       await api.delete(`/admin/stories/${s.id}/`);
-      setStories(stories.filter((x) => x.id !== s.id));
+      reload();
       setError("");
     } catch (err) {
       setError(errorText(err));
@@ -35,7 +34,7 @@ export default function AdminStoriesPage() {
   return (
     <div>
       <h1>Stories</h1>
-      {error && <p className="error">{error}</p>}
+      {(error || loadError) && <p className="error">{error || loadError}</p>}
       <table>
         <thead>
           <tr><th>ID</th><th>Title</th><th>Author</th><th>Created</th><th>Status</th><th>Ratings</th><th></th></tr>
@@ -63,6 +62,7 @@ export default function AdminStoriesPage() {
           ))}
         </tbody>
       </table>
+      <Pager data={data} onPage={setPage} />
     </div>
   );
 }

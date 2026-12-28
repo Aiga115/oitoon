@@ -3,16 +3,15 @@ import { Link } from "react-router-dom";
 import api, { errorText } from "../api";
 import { useAuth } from "../AuthContext";
 import { formatDate } from "../utils";
+import Pager from "../components/Pager";
+import usePaged from "../usePaged";
 
 export default function AdminUsersPage() {
   const { admin, can } = useAuth();
-  const [users, setUsers] = useState([]);
+  const { data, setData, error: loadError, setPage, reload } = usePaged("/admin/users/");
+  const users = data?.results ?? [];
   const [error, setError] = useState("");
   const [roles, setRoles] = useState([]);
-
-  useEffect(() => {
-    api.get("/admin/users/").then((res) => setUsers(res.data)).catch((err) => setError(errorText(err)));
-  }, []);
 
   useEffect(() => {
     if (can("role.manage")) api.get("/admin/roles/").then((res) => setRoles(res.data)).catch(() => {});
@@ -21,7 +20,7 @@ export default function AdminUsersPage() {
   async function changeRole(u, id) {
     try {
       const res = await api.put(`/admin/users/${u.id}/role/`, { role: id });
-      setUsers((all) => all.map((x) => (x.id === u.id ? res.data : x)));
+      setData({ ...data, results: users.map((x) => (x.id === u.id ? res.data : x)) });
       setError("");
     } catch (err) {
       setError(errorText(err));
@@ -32,7 +31,7 @@ export default function AdminUsersPage() {
     if (!window.confirm(`Delete ${u.username} and all their stories and ratings?`)) return;
     try {
       await api.delete(`/admin/users/${u.id}/`);
-      setUsers(users.filter((x) => x.id !== u.id));
+      reload();
       setError("");
     } catch (err) {
       setError(errorText(err));
@@ -42,7 +41,7 @@ export default function AdminUsersPage() {
   return (
     <div>
       <h1>Users</h1>
-      {error && <p className="error">{error}</p>}
+      {(error || loadError) && <p className="error">{error || loadError}</p>}
       <table>
         <thead>
           <tr><th>ID</th><th>Username</th><th>Role</th><th>Staff</th><th>Superuser</th><th>Joined</th><th>Stories</th><th>Ratings</th><th></th></tr>
@@ -74,6 +73,7 @@ export default function AdminUsersPage() {
           ))}
         </tbody>
       </table>
+      <Pager data={data} onPage={setPage} />
     </div>
   );
 }

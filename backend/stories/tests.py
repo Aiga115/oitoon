@@ -98,7 +98,7 @@ class StoryTests(BaseTest):
 
     def test_unpublished_story_hidden_from_public_list(self):
         Story.objects.create(author=self.anna, title="Secret", content="<p>x</p>", is_published=False)
-        titles = [s["title"] for s in self.client.get("/api/stories/").data]
+        titles = [s["title"] for s in self.client.get("/api/stories/").data["results"]]
         self.assertIn("Anna story", titles)
         self.assertNotIn("Secret", titles)
 
@@ -141,8 +141,8 @@ class AdminApiTests(BaseTest):
         self.login_as(self.admin)
         r = self.client.get("/api/admin/users/")
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(len(r.data), 4)
-        for item in r.data:
+        self.assertEqual(r.data["count"], 4)
+        for item in r.data["results"]:
             self.assertNotIn("password", item)
 
     def test_admin_cannot_delete_self_or_superuser(self):
@@ -158,11 +158,11 @@ class AdminApiTests(BaseTest):
         self.assertEqual(r.status_code, 200)
         # the public no longer sees it...
         self.client.force_authenticate(user=None)
-        titles = [s["title"] for s in self.client.get("/api/stories/").data]
+        titles = [s["title"] for s in self.client.get("/api/stories/").data["results"]]
         self.assertNotIn("Anna story", titles)
         # ...but the admin list still does
         self.login_as(self.admin)
-        ids = [s["id"] for s in self.client.get("/api/admin/stories/").data]
+        ids = [s["id"] for s in self.client.get("/api/admin/stories/").data["results"]]
         self.assertIn(self.story.id, ids)
         
 def make_image(name="cover.png"):
@@ -215,7 +215,7 @@ class DiscoveryTests(BaseTest):
                                           content="<p>x</p>", status="draft")
 
     def titles(self, query=""):
-        return [s["title"] for s in self.client.get("/api/stories/" + query).data]
+        return [s["title"] for s in self.client.get("/api/stories/" + query).data["results"]]
 
     # --- genres ---
     def test_only_listed_genres_exist(self):
@@ -439,7 +439,7 @@ class ModerationTests(BaseTest):
 
     def public_ids(self):
         self.client.force_authenticate(user=None)
-        return [s["id"] for s in self.client.get("/api/stories/").data]
+        return [s["id"] for s in self.client.get("/api/stories/").data["results"]]
 
     def test_held_story_is_hidden_from_readers_and_logged(self):
         story = self.publish()
@@ -541,7 +541,7 @@ class RulePageTests(BaseTest):
         self.assertIn("story.words", self.client.get("/api/admin/rules/words/").data["facts"])
         PolicyDecision.objects.create(story=self.story, actions=["HIDE"], winner="too_short",
                                       matched=["too_short"], facts={"story.words": 1})
-        entry = self.client.get("/api/admin/decisions/").data[0]
+        entry = self.client.get("/api/admin/decisions/").data["results"][0]
         self.assertEqual((entry["story_title"], entry["reviewed_by"]), ("Anna story", None))
 
     def test_normal_users_are_refused(self):
@@ -637,7 +637,7 @@ class AiCheckTests(BaseTest):
         self.publish("<p>You are an idiot</p>")
         self.login_as(self.admin)
         self.assertTrue(self.client.get("/api/admin/reviews/").data[0]["held_by"]["by_ai"])
-        self.assertTrue(self.client.get("/api/admin/decisions/").data[0]["by_ai"])
+        self.assertTrue(self.client.get("/api/admin/decisions/").data["results"][0]["by_ai"])
 
     def test_a_kind_story_is_published(self):
         self.rule(self.TOXIC)
@@ -689,7 +689,7 @@ class CommentTests(BaseTest):
 
     def listed(self, user=None):
         self.client.force_authenticate(user=user)
-        return [c["text"] for c in self.client.get(f"/api/stories/{self.story.pk}/comments/").data]
+        return [c["text"] for c in self.client.get(f"/api/stories/{self.story.pk}/comments/").data["results"]]
 
     def report(self, comment, user):
         self.login_as(user)
@@ -756,7 +756,7 @@ class CommentTests(BaseTest):
         self.assertEqual(self.client.post(url + "reject/", {"note": "too short"}).status_code, 200)
         self.assertEqual(comment.decisions.get().outcome, "rejected")
         self.login_as(self.ben)
-        mine = self.client.get(f"/api/stories/{self.story.pk}/comments/").data[0]
+        mine = self.client.get(f"/api/stories/{self.story.pk}/comments/").data["results"][0]
         self.assertEqual(mine["note"], "too short")
         r = self.client.put(f"/api/comments/{comment.pk}/", {"text": "again"})
         self.assertEqual(r.status_code, 400)
@@ -787,7 +787,7 @@ class CommentTests(BaseTest):
         Story.objects.filter(pk=self.story.pk).update(in_review=True)
         self.login_as(self.admin)
         self.assertIsNone(self.client.get("/api/admin/reviews/").data[0]["held_by"])
-        self.assertEqual(self.client.get("/api/admin/decisions/").data[0]["comment_text"], "Short")
+        self.assertEqual(self.client.get("/api/admin/decisions/").data["results"][0]["comment_text"], "Short")
 
     def test_thumbs_up_and_down_are_counted_once_for_each_reader(self):
         comment = self.comment()
@@ -799,7 +799,7 @@ class CommentTests(BaseTest):
         r = self.client.put(url, {"value": -1})  # changing the vote moves it
         self.assertEqual((r.data["likes"], r.data["dislikes"], r.data["my_vote"]), (0, 1, -1))
         self.client.force_authenticate(user=None)
-        listed = self.client.get(f"/api/stories/{self.story.pk}/comments/").data[0]
+        listed = self.client.get(f"/api/stories/{self.story.pk}/comments/").data["results"][0]
         self.assertEqual((listed["dislikes"], listed["my_vote"]), (1, None))
         self.assertEqual(self.client.put(url, {"value": 1}).status_code, 401)
         self.login_as(self.anna)
@@ -828,7 +828,7 @@ class FollowTests(BaseTest):
 
     def told(self, user):
         self.login_as(user)
-        return [n["text"] for n in self.client.get("/api/notifications/").data["items"]]
+        return [n["text"] for n in self.client.get("/api/notifications/").data["results"]]
 
     def rule(self, condition, action):
         PolicyRule.objects.create(name="f", text=f"RULE f PRIORITY 1 ON story.publish WHEN {condition} THEN {action}")
@@ -849,11 +849,11 @@ class FollowTests(BaseTest):
     def test_following_shows_the_authors_and_only_public_stories(self):
         Story.objects.create(author=self.anna, title="Secret", content="x", status="draft")
         self.follow()
-        anna = self.client.get("/api/following/").data[0]
+        anna = self.client.get("/api/following/").data["results"][0]
         self.assertEqual((anna["username"], anna["followers"]), ("anna", 1))
         self.assertEqual([story["title"] for story in anna["stories"]], ["Anna story"])
         self.client.delete("/api/authors/anna/follow/")
-        self.assertEqual(self.client.get("/api/following/").data, [])
+        self.assertEqual(self.client.get("/api/following/").data["results"], [])
 
     def test_a_profile_is_shown_on_the_author_page(self):
         self.login_as(self.anna)
@@ -1018,7 +1018,7 @@ class SettingsTests(BaseTest):
         self.assertEqual(self.client.put(self.URL, {"nonsense": 1}).status_code, 400)
         self.assertEqual(self.client.put(self.URL, {"recommend.count": "5"}).status_code, 200)
         self.assertEqual(self.client.get("/api/settings/").data["recommend.count"], 5)
-        log = self.client.get(self.URL + "log/").data
+        log = self.client.get(self.URL + "log/").data["results"]
         self.assertEqual([(c["old"], c["new"]) for c in log], [("10", "5")])
 
     def test_the_comment_limit_follows_the_setting(self):
@@ -1037,7 +1037,7 @@ class SettingsTests(BaseTest):
         self.assertEqual(self.client.post("/api/admin/genres/", {"name": "space opera"}).status_code, 400)
         self.assertEqual(self.client.patch(url, {"name": "Space"}).status_code, 200)
         self.assertEqual(self.client.delete(url).status_code, 204)
-        self.assertEqual(len(self.client.get("/api/admin/settings/log/").data), 3)
+        self.assertEqual(len(self.client.get("/api/admin/settings/log/").data["results"]), 3)
 
     def test_a_genre_in_use_is_protected(self):
         genre = Genre.objects.create(name="Western", slug="western")
@@ -1192,7 +1192,7 @@ class BackgroundCheckTests(BaseTest):
             r = self.client.post(url, {"text": "You idiot"})
         self.assertEqual(r.data["state"], "checking")
         self.client.force_authenticate(None)
-        self.assertEqual(self.client.get(url).data, [])
+        self.assertEqual(self.client.get(url).data["results"], [])
         jobs.run_pending()
         self.assertEqual(Comment.objects.get().state, "in_review")
 
@@ -1243,7 +1243,7 @@ class ReplyTests(BaseTest):
         self.post(self.anna, "thanks", self.first.pk)
         Comment.objects.filter(pk=self.first.pk).update(state="hidden")
         self.client.force_authenticate(None)
-        self.assertEqual(self.client.get(self.url).data, [])
+        self.assertEqual(self.client.get(self.url).data["results"], [])
         self.login_as(self.ben)
         self.client.delete(f"/api/comments/{self.first.pk}/")
         self.assertFalse(Comment.objects.exists())
@@ -1305,7 +1305,7 @@ class LanguageTests(BaseTest):
         self.login_as(self.anna)
         r = self.client.post("/api/stories/", {"title": "t", "content": "<p>x</p>", "languages": ids})
         self.assertEqual((r.status_code, r.data["language_names"]), (201, ["Russian", "Kyrgyz"]))
-        found = self.client.get(f"/api/stories/?language={ids[1]}").data
+        found = self.client.get(f"/api/stories/?language={ids[1]}").data["results"]
         self.assertEqual([s["id"] for s in found], [r.data["id"]])
 
     def test_admins_edit_the_list(self):
@@ -1335,7 +1335,7 @@ class ChapterTests(BaseTest):
         self.assertEqual([c["title"] for c in r.data["chapters"]], ["One", ""])
         for part in ("One", "first part", "second part"):
             self.assertIn(part, Story.objects.get(pk=r.data["id"]).content)
-        listed = self.client.get("/api/stories/?mine=1").data[0]
+        listed = self.client.get("/api/stories/?mine=1").data["results"][0]
         self.assertEqual(listed["excerpt"], "first part")
         self.assertEqual((listed["chapter_count"], "chapters" in listed), (2, False))
 
@@ -1370,3 +1370,52 @@ class ChapterTests(BaseTest):
         r = self.client.put(url, {"title": "t", "status": "done", "next_chapter_date": str(tomorrow)})
         self.assertIsNone(r.data["next_chapter_date"])
 
+
+class PaginationTests(BaseTest):
+    def setUp(self):
+        super().setUp()
+        Setting.objects.create(key="list.page_size", value=2)
+        for number in (2, 3, 4, 5):
+            Story.objects.create(author=self.anna, title=f"Story {number}", content="<p>x</p>")
+
+    def test_stories_come_in_pages_without_gaps(self):
+        pages = [self.client.get(f"/api/stories/?page={n}").data for n in (1, 2, 3)]
+        self.assertEqual((pages[0]["count"], pages[0]["pages"], len(pages[0]["results"])), (5, 3, 2))
+        titles = [story["title"] for page in pages for story in page["results"]]
+        self.assertEqual(titles, ["Story 5", "Story 4", "Story 3", "Story 2", "Anna story"])
+        self.assertEqual(self.client.get("/api/stories/?page=last").data["page"], 3)
+
+    def test_a_page_that_does_not_exist(self):
+        for wanted in ("4", "0", "two"):
+            self.assertEqual(self.client.get(f"/api/stories/?page={wanted}").status_code, 404)
+
+    def test_the_filters_stay_on_every_page(self):
+        data = self.client.get("/api/stories/?search=story ").data
+        self.assertEqual((data["count"], data["pages"]), (5, 3))
+        data = self.client.get("/api/stories/?search=Story 5").data
+        self.assertEqual((data["count"], data["pages"]), (1, 1))
+
+    def test_the_author_page_and_following(self):
+        author = self.client.get("/api/authors/anna/?page=3").data["stories"]
+        self.assertEqual([story["title"] for story in author["results"]], ["Anna story"])
+        self.login_as(self.ben)
+        self.client.put("/api/authors/anna/follow/")
+        anna = self.client.get("/api/following/").data["results"][0]
+        self.assertEqual([story["title"] for story in anna["stories"]], ["Story 5", "Story 4", "Story 3"])
+
+    def test_notifications_are_counted_on_all_pages(self):
+        for number in range(3):
+            Notification.objects.create(user=self.ben, story=self.story, text=f"n{number}")
+        self.login_as(self.ben)
+        data = self.client.get("/api/notifications/?page=2").data
+        self.assertEqual((data["unread"], data["count"], len(data["results"])), (3, 3, 1))
+
+    def test_a_reply_stays_on_the_page_of_its_comment(self):
+        first, second, third = [Comment.objects.create(story=self.story, author=self.ben, text=text)
+                                for text in ("one", "two", "three")]
+        Comment.objects.create(story=self.story, author=self.anna, text="reply", parent=first, answered=first)
+        url = f"/api/stories/{self.story.pk}/comments/"
+        data = self.client.get(url).data
+        self.assertEqual((data["count"], data["pages"]), (3, 2))  # replies do not count
+        self.assertEqual([c["text"] for c in data["results"]], ["one", "two", "reply"])
+        self.assertEqual([c["text"] for c in self.client.get(url + "?page=2").data["results"]], ["three"])

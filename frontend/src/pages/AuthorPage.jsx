@@ -5,6 +5,7 @@ import { useAuth } from "../AuthContext";
 import { formatDate } from "../utils";
 import AuthorCard from "../components/AuthorCard";
 import StoryList from "../components/StoryList";
+import Pager from "../components/Pager";
 
 export default function AuthorPage() {
   const { username } = useParams();
@@ -12,13 +13,15 @@ export default function AuthorPage() {
   const [error, setError] = useState("");
   const [followError, setFollowError] = useState("");
   const { user, can } = useAuth();
+  const [at, setAt] = useState({ username, page: 1 }); // which page of the stories
+  const page = at.username === username ? at.page : 1;
 
   useEffect(() => {
     api
-      .get(`/authors/${username}/`)
+      .get(`/authors/${username}/`, { params: { page } })
       .then((res) => setAuthor(res.data))
       .catch(() => setError("Author not found."));
-  }, [username, user]);
+  }, [username, user, page]);
 
   async function toggleFollow() {
     const address = `/authors/${username}/follow/`;
@@ -47,8 +50,9 @@ export default function AuthorPage() {
         {followError && <p className="error">{followError}</p>}
       </AuthorCard>
       <h2>Stories</h2>
-      {author.stories.length === 0 && <p>No stories yet.</p>}
-      <StoryList stories={author.stories} />
+      {author.stories.count === 0 && <p>No stories yet.</p>}
+      <StoryList stories={author.stories.results} />
+      <Pager data={author.stories} onPage={(next) => setAt({ username, page: next })} />
     </div>
   );
 }

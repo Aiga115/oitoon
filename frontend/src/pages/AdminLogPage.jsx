@@ -1,16 +1,12 @@
-import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import api, { errorText } from "../api";
 import { formatDate } from "../utils";
 import { ACTIONS, factRows, headline, ruleName } from "../moderation";
+import Pager from "../components/Pager";
+import usePaged from "../usePaged";
 
 export default function AdminLogPage() {
-  const [entries, setEntries] = useState([]);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    api.get("/admin/decisions/").then((res) => setEntries(res.data)).catch((err) => setError(errorText(err)));
-  }, []);
+  const { data, error, setPage } = usePaged("/admin/decisions/");
+  const entries = data?.results ?? [];
 
   return (
     <div>
@@ -45,6 +41,7 @@ export default function AdminLogPage() {
           ))}
         </tbody>
       </table>
+      <Pager data={data} onPage={setPage} />
     </div>
   );
 }
