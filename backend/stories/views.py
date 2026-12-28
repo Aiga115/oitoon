@@ -5,7 +5,7 @@ from django.db import transaction
 from django.db.models import Avg, Count, F, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
@@ -13,7 +13,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from policy import load, workflow
 from policy.vocabulary import ACTIONS, EVENTS, FACTS
 
-from . import config, jobs, moderation, notify, recommender
+from . import copies, config, jobs, moderation, notify, recommender
 
 from .dryrun import dry_run
 from .pagination import Pages, paged
@@ -344,6 +344,18 @@ class AdminReviewQueueView(generics.ListAPIView):
     def get_queryset(self):
         waiting = Story.objects.filter(in_review=True, is_published=True).exclude(status=Story.DRAFT)
         return waiting.select_related("author").order_by("updated_at")
+
+
+class AdminStoryCompareView(APIView):
+    """A held story next to the one it looks copied from, with the shared passages marked."""
+    permission_classes = [can("review.decide")]
+
+    def get(self, request, pk):
+        story = get_object_or_404(Story, pk=pk)
+        decision = story.decisions.filter(comment=None, source__isnull=False).first()
+        if not decision:
+            raise NotFound("There is no story to compare with.")
+        return Response(copies.compare(story, decision.source))
 
 
 def keep_version(rule, actor=None):

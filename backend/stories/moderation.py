@@ -10,8 +10,9 @@ from django.utils import timezone
 
 import ai
 from policy import RuleError, evaluate, load, uses, workflow
+from policy.tree import facts_in
 
-from . import config, notify
+from . import config, copies, notify
 
 from .models import (AiScore, CommentEvent, CommentReport, ModerationEvent, PolicyDecision,
                      PolicyRule, Rating, Story)
@@ -139,15 +140,21 @@ def move(story, action, role, actor=None, note=""):
 
 def check_publication(story, extra_facts=None):
     """Run the rules on a story that is being published. A rule can only make it stricter."""
+    rules = active_rules()
     facts = {**facts_for(story), **(extra_facts or {})}
-    decision = evaluate(active_rules(), "story.publish", facts)
+    source = None
+    if uses([r for r in rules if r.event == "story.publish"], "story.copy"):
+        facts["story.copy_percent"], source = copies.closest(story)
+    decision = evaluate(rules, "story.publish", facts)
     if not decision.winner:
         return
     action = "hide" if "HIDE" in decision.actions else "hold"
     if workflow.can(story.state, action, workflow.RULES):
         move(story, action, workflow.RULES)
+    copied = uses([r for r in rules if r.name in decision.matched], "story.copy")
     PolicyDecision.objects.create(story=story, actions=decision.actions, winner=decision.winner,
-                                  matched=decision.matched, facts=facts)
+                                  matched=decision.matched, facts=facts,
+                                  source=source if copied else None)
 
 
 def move_comment(comment, action, role, actor=None, note=""):
@@ -180,3 +187,26 @@ def check_comment(comment, event, extra_facts=None):
     move_comment(comment, action, workflow.RULES)
     PolicyDecision.objects.create(story=comment.story, comment=comment, actions=decision.actions,
                                   winner=decision.winner, matched=decision.matched, facts=facts)
+
+
+FACT_REASONS = [("story.copy_percent", "copy"), ("reports.count", "reported"),
+                ("ai.toxicity", "toxic"), ("ai.spam", "spam")]
+
+
+def reasons(decision):
+    """What kinds of problem a decision is about, the deciding rule's first. For the moderator."""
+    texts = dict(PolicyRule.objects.filter(name__in=decision.matched).values_list("name", "text"))
+    found = []
+    for name in sorted(decision.matched, key=lambda n: n != decision.winner):
+        try:
+            used = {fact.name for rule in load(texts.get(name, "")) for fact in facts_in(rule.condition)}
+        except RuleError:
+            used = set()
+        kinds = [kind for fact, kind in FACT_REASONS if fact in used]
+        if "toxic" in kinds and "spam" in kinds:  # one rule for both: name the higher score
+            spam = (decision.facts.get("ai.spam") or 0) > (decision.facts.get("ai.toxicity") or 0)
+            kinds.remove("toxic" if spam else "spam")
+        if any(f.startswith("ai.") for f in used) and decision.facts.get("ai.status") == "unavailable":
+            kinds = ["no_ai"]
+        found += [kind for kind in kinds or ["rule"] if kind not in found]
+    return found

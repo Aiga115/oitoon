@@ -8,6 +8,7 @@ import html
 import ai
 from policy import evaluate, uses
 
+from . import copies
 from .models import Comment, Genre, Story
 from .moderation import active_rules, ai_provider, analyse, comment_facts, facts_for
 
@@ -56,6 +57,7 @@ def dry_run(rule, replaces=None):
     """rule is a checked rule. replaces is the name of the saved rule being edited."""
     others = [r for r in active_rules() if r.name not in (rule.name, replaces)]
     needs_ai = uses([rule], "ai.")
+    needs_copies = rule.event == "story.publish" and uses([rule, *others], "story.copy")
     checked = found = overruled = not_rated = 0
     matches = []
     for facts, text, shown in items(rule.event):
@@ -63,6 +65,8 @@ def dry_run(rule, replaces=None):
         if needs_ai:
             facts.update(saved_ai_facts(rule.event, *text))
             not_rated += facts.get("ai.status") != "ok"
+        if needs_copies:
+            facts["story.copy_percent"] = copies.closest(Story.objects.get(pk=shown["story"]))[0]
         if not evaluate([rule], rule.event, facts).winner:
             continue
         found += 1

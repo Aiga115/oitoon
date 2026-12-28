@@ -97,6 +97,13 @@ class Chapter(models.Model):
         constraints = [models.UniqueConstraint(fields=["story", "number"], name="one_chapter_per_number")]
 
 
+class Fingerprint(models.Model):
+    """A story's MinHash signature, saved so that it is worked out once (see stories/copies.py)."""
+    story = models.OneToOneField(Story, on_delete=models.CASCADE, related_name="fingerprint")
+    signature = models.JSONField()
+    made_at = models.DateTimeField(auto_now=True)
+
+
 class Rating(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="ratings")
     story = models.ForeignKey(Story, on_delete=models.CASCADE, related_name="ratings")
@@ -143,6 +150,8 @@ class PolicyDecision(models.Model):
     winner = models.CharField(max_length=60)
     matched = models.JSONField()
     facts = models.JSONField()
+    # The story this one looks copied from, when a rule about copies was true.
+    source = models.ForeignKey(Story, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
     outcome = models.CharField(max_length=10, blank=True)  # "approved" or "rejected"
     reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,

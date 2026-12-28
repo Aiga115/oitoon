@@ -340,17 +340,27 @@ td {
   white-space: pre-wrap;
 }
 
-.review {
-  border-top: 1px solid var(--line);
-  padding: 12px 0;
-}
-.review .excerpt {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.review input {
-  width: min(360px, 100%);
-}
+.tabs, .badges, .decide { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.tabs { margin: 16px 0; }
+.steps { padding-left: 20px; }
+.review-card { border: 1px solid var(--line); padding: 16px; margin: 16px 0; background: #fff; }
+.review-card h3 { margin: 10px 0 0; }
+.review-card blockquote { margin: 8px 0; padding-left: 12px; border-left: 4px solid var(--line);
+  overflow-wrap: anywhere; }
+.review-card details { margin: 12px 0; }
+.decide input { flex: 1 1 240px; }
+.badge { padding: 2px 10px; border: 2px solid currentColor; font-weight: 700; font-size: 0.8rem;
+  text-transform: uppercase; }
+.badge.what { background: var(--navy); border-color: var(--navy); color: #fff; }
+.badge.copy { color: #6a1b9a; background: #f5eafa; }
+.badge.toxic { color: var(--danger); background: #fdecee; }
+.badge.spam { color: #8a5300; background: #fff3dd; }
+.badge.reported { color: #00695c; background: #e3f4f1; }
+.badge.rule, .badge.no_ai, .badge.resubmitted { color: var(--ink); background: var(--bg); }
+.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.compare .side { border: 1px solid var(--line); padding: 8px 12px; max-height: 420px; overflow: auto;
+  overflow-wrap: anywhere; }
+mark { background: #ffe680; color: inherit; }
 
 /* ---------- Footer ---------- */
 .footer {
