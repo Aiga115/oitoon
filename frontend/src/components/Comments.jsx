@@ -4,6 +4,8 @@ import api, { errorText } from "../api";
 import { useAuth } from "../AuthContext";
 import useSettings from "../useSettings";
 import { formatDate } from "../utils";
+import Pager from "./Pager";
+import usePaged from "../usePaged";
 
 const LABELS = {
   checking: "Being checked. Only you can see it for a moment.",
@@ -15,26 +17,25 @@ const LABELS = {
 export default function Comments({ storyId, canWrite }) {
   const { user, admin, can } = useAuth();
   const maxLength = useSettings()["comment.max_length"];
-  const [comments, setComments] = useState([]);
   const [text, setText] = useState("");
   const [editing, setEditing] = useState(null); // { id, text }
   const [replying, setReplying] = useState(null); // { id, text }
   const [reported, setReported] = useState([]);
   const [error, setError] = useState("");
   const url = `/stories/${storyId}/comments/`;
-
-  useEffect(() => {
-    api.get(url).then((res) => setComments(res.data)).catch((err) => setError(errorText(err)));
-  }, [url, user]);
+  // "as" is only there so that logging in or out loads the comments again.
+  const { data, setData, error: loadError, setPage, reload } = usePaged(url, { as: user ?? "" });
+  const comments = data?.results ?? [];
 
   // While one of your comments is being checked, look again every few seconds.
   useEffect(() => {
     if (!comments.some((c) => c.state === "checking")) return;
-    const timer = setTimeout(() => {
-      api.get(url).then((res) => setComments(res.data)).catch(() => {});
-    }, 3000);
+    const timer = setTimeout(reload, 3000);
     return () => clearTimeout(timer);
-  }, [comments, url]);
+  }, [data, reload]);
+
+  // Changes one comment on the page without loading the page again.
+  const replace = (fresh) => setData({ ...data, results: comments.map((c) => (c.id === fresh.id ? fresh : c)) });
 
   // Every change goes through here, so errors are shown in one place.
   async function run(action) {
@@ -47,20 +48,20 @@ export default function Comments({ storyId, canWrite }) {
   }
 
   const add = () => run(async () => {
-    const res = await api.post(url, { text });
-    setComments((all) => [...all, res.data]);
+    await api.post(url, { text });
     setText("");
+    setPage("last"); // comments are oldest first, so the new one is on the last page
   });
 
   const reply = () => run(async () => {
-    const res = await api.post(url, { text: replying.text, reply_to: replying.id });
-    setComments((all) => [...all, res.data]);
+    await api.post(url, { text: replying.text, reply_to: replying.id });
     setReplying(null);
+    reload();
   });
 
   const save = () => run(async () => {
     const res = await api.put(`/comments/${editing.id}/`, { text: editing.text });
-    setComments((all) => all.map((c) => (c.id === res.data.id ? res.data : c)));
+    replace(res.data);
     setEditing(null);
   });
 
@@ -69,14 +70,14 @@ export default function Comments({ storyId, canWrite }) {
     if (!window.confirm(answered ? "Delete this comment and the replies to it?" : "Delete this comment?")) return;
     // Admin addresses get the admin token in api.js.
     await api.delete(user ? `/comments/${id}/` : `/admin/comments/${id}/`);
-    setComments((all) => all.filter((c) => c.id !== id && c.parent !== id));
+    reload();
   });
 
   // Pressing the same thumb again takes the vote back.
   const vote = (c, value) => run(async () => {
     const address = `/comments/${c.id}/vote/`;
     const res = c.my_vote === value ? await api.delete(address) : await api.put(address, { value });
-    setComments((all) => all.map((x) => (x.id === c.id ? res.data : x)));
+    replace(res.data);
   });
 
   const report = (id) => run(async () => {
@@ -152,9 +153,10 @@ export default function Comments({ storyId, canWrite }) {
   return (
     <section className="comments">
       <h2>Comments</h2>
-      {comments.length === 0 && <p>No comments yet.</p>}
+      {data?.count === 0 && <p>No comments yet.</p>}
       {threads.map(show)}
-      {error && <p className="error">{error}</p>}
+      <Pager data={data} onPage={setPage} />
+      {(error || loadError) && <p className="error">{error || loadError}</p>}
       {canWrite && can("comment.write") && (
         <div>
           <textarea rows="3" maxLength={maxLength} placeholder="Write a comment" value={text}

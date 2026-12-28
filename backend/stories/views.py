@@ -16,6 +16,7 @@ from policy.vocabulary import ACTIONS, EVENTS, FACTS
 from . import config, jobs, moderation, notify, recommender
 
 from .dryrun import dry_run
+from .pagination import Pages, paged
 from .permissions import IsNormalUser
 from .rbac import PERMISSIONS, author_can, can, permissions_of, role_of, role_permissions
 from .models import Language, RuleVersion, Setting, SettingChange, Role, UserRole, Profile, Follow, Notification, Comment, CommentReport, CommentVote, Genre, PolicyDecision, PolicyRule, Rating, Story
@@ -47,6 +48,7 @@ class AdminTokenView(TokenObtainPairView):
 class StoryListCreateView(generics.ListCreateAPIView):
     serializer_class = StorySerializer
     permission_classes = [author_can("story.write")]
+    pagination_class = Pages
 
     def get_queryset(self):
         params = self.request.query_params
@@ -73,8 +75,8 @@ class StoryListCreateView(generics.ListCreateAPIView):
         stories = stories.annotate(num_ratings=Count("ratings", distinct=True),
                                    avg_rating=Avg("ratings__value"))
         if params.get("sort") == "popular":
-            return stories.order_by("-num_ratings", F("avg_rating").desc(nulls_last=True), "-created_at")
-        return stories.order_by("-created_at")
+            return stories.order_by("-num_ratings", F("avg_rating").desc(nulls_last=True), "-created_at", "-id")
+        return stories.order_by("-created_at", "-id")
 
     def perform_create(self, serializer):
         with transaction.atomic():  # readers never see the story before it has been checked
@@ -123,15 +125,21 @@ def what_rules_read(story):
 def profile_data(author, request):
     """The public card of an author, used by the author page and the Following page."""
     profile = Profile.objects.filter(user=author).first() or Profile(user=author)
-    stories = Story.objects.public().filter(author=author).order_by("-created_at")
     return {
         "username": author.username,
         **ProfileSerializer(profile, context={"request": request}).data,
         "date_joined": author.date_joined,
         "followers": author.followers.count(),
-        "stories": [{"id": s.id, "title": s.title, "status_label": s.get_status_display(),
-                     "created_at": s.created_at} for s in stories],
     }
+
+
+def stories_of(author):
+    return Story.objects.public().filter(author=author).order_by("-created_at", "-id")
+
+
+def story_line(story):
+    return {"id": story.id, "title": story.title, "status_label": story.get_status_display(),
+            "created_at": story.created_at}
 
 
 class AuthorProfileView(APIView):
@@ -142,6 +150,7 @@ class AuthorProfileView(APIView):
         user = request.user
         return Response({
             **profile_data(author, request),
+            "stories": paged(request, stories_of(author), story_line).data,
             "following": user.is_authenticated and author.followers.filter(follower=user).exists(),
         })
 
@@ -183,20 +192,22 @@ class FollowingView(APIView):
     permission_classes = [IsNormalUser]
 
     def get(self, request):
-        follows = Follow.objects.filter(follower=request.user).select_related("author").order_by("-created_at")
-        return Response([profile_data(f.author, request) for f in follows])
+        follows = Follow.objects.filter(follower=request.user).select_related("author").order_by("-created_at", "-id")
+        return paged(request, follows, lambda follow: {
+            **profile_data(follow.author, request),
+            "stories": [story_line(s) for s in stories_of(follow.author)[:3]],  # only the newest
+        })
 
 
 class NotificationListView(APIView):
-    """GET: your latest notifications and how many are unread. POST: mark all as read."""
+    """GET: your notifications, newest first, and how many are unread. POST: mark all as read."""
     permission_classes = [IsNormalUser]
 
     def get(self, request):
         mine = Notification.objects.filter(user=request.user)
-        return Response({
-            "unread": mine.filter(is_read=False).count(),
-            "items": list(mine.values("id", "story", "text", "is_read", "created_at")[:50]),
-        })
+        response = paged(request, mine.values("id", "story", "text", "is_read", "created_at"), dict)
+        response.data["unread"] = mine.filter(is_read=False).count()
+        return response
 
     def post(self, request):
         Notification.objects.filter(user=request.user, is_read=False).update(is_read=True)
@@ -250,6 +261,7 @@ class AdminUserListView(generics.ListAPIView):
     queryset = User.objects.order_by("id")
     serializer_class = AdminUserSerializer
     permission_classes = [can("user.manage")]
+    pagination_class = Pages
 
 
 class AdminUserDetailView(generics.RetrieveDestroyAPIView):
@@ -273,9 +285,10 @@ class AdminUserDetailView(generics.RetrieveDestroyAPIView):
 
 
 class AdminStoryListView(generics.ListAPIView):
-    queryset = Story.objects.select_related("author").order_by("-created_at")
+    queryset = Story.objects.select_related("author").order_by("-created_at", "-id")
     serializer_class = AdminStorySerializer
     permission_classes = [can("story.manage")]
+    pagination_class = Pages
 
 
 class AdminStoryDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -408,9 +421,10 @@ class AdminDecisionListView(generics.ListAPIView):
     """The log, newest first."""
     serializer_class = PolicyDecisionSerializer
     permission_classes = [can("log.view")]
+    pagination_class = Pages
 
     def get_queryset(self):
-        return PolicyDecision.objects.select_related("story__author", "comment__author", "reviewed_by")[:100]
+        return PolicyDecision.objects.select_related("story__author", "comment__author", "reviewed_by")
 
 
 class CommentListView(generics.ListCreateAPIView):
@@ -431,6 +445,15 @@ class CommentListView(generics.ListCreateAPIView):
             visible |= Q(author=self.request.user)
         comments = self.story().comments.filter(visible)
         return comments.select_related("author", "answered__author").prefetch_related("votes")
+
+    def list(self, request, *args, **kwargs):
+        """A page holds whole threads: comments, each with all its replies."""
+        comments = self.get_queryset()
+        threads = comments.filter(Q(parent=None) | ~Q(parent__in=comments))  # or a reply left alone
+        pages = Pages()
+        page = pages.paginate_queryset(threads, request)
+        replies = comments.filter(parent__in=page)
+        return pages.get_paginated_response(self.get_serializer([*page, *replies], many=True).data)
 
     def answered(self, story):
         """The comment named in "reply_to", or None for a new comment."""
@@ -664,9 +687,10 @@ class AdminSettingsView(APIView):
 class AdminSettingLogView(generics.ListAPIView):
     serializer_class = SettingChangeSerializer
     permission_classes = [can("settings.manage")]
+    pagination_class = Pages
 
     def get_queryset(self):
-        return SettingChange.objects.select_related("actor")[:50]
+        return SettingChange.objects.select_related("actor")
 
 
 def refuse_if_rules_name(genre):

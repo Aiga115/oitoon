@@ -2,20 +2,21 @@ import { useEffect, useState } from "react";
 import api, { errorText } from "../api";
 import NameList from "../components/NameList";
 import { formatDate } from "../utils";
+import Pager from "../components/Pager";
+import usePaged from "../usePaged";
 
 export default function AdminSettingsPage() {
   const [settings, setSettings] = useState([]);
   const [values, setValues] = useState({}); // key -> what is in the box
-  const [changes, setChanges] = useState([]);
+  const log = usePaged("/admin/settings/log/");
+  const changes = log.data?.results ?? [];
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   async function load() {
-    const [s, log] = await Promise.all(
-      ["/admin/settings/", "/admin/settings/log/"].map((url) => api.get(url)));
+    const s = await api.get("/admin/settings/");
     setSettings(s.data);
     setValues(Object.fromEntries(s.data.map((x) => [x.key, x.value])));
-    setChanges(log.data);
   }
 
   useEffect(() => {
@@ -29,13 +30,14 @@ export default function AdminSettingsPage() {
     try {
       const done = await action();
       await load();
+      refresh();
       setMessage(done);
     } catch (err) {
       setError(errorText(err));
     }
   }
 
-  const refresh = () => api.get("/admin/settings/log/").then((res) => setChanges(res.data)).catch(() => {});
+  const refresh = () => log.setPage(1); // the newest change is on the first page
 
   const save = (e) => {
     e.preventDefault();
@@ -48,7 +50,7 @@ export default function AdminSettingsPage() {
   return (
     <div>
       <h1>Settings</h1>
-      {error && <p className="error">{error}</p>}
+      {(error || log.error) && <p className="error">{error || log.error}</p>}
       {message && <p>{message}</p>}
 
       <h2>Limits</h2>
@@ -67,7 +69,7 @@ export default function AdminSettingsPage() {
       <NameList title="Languages" one="language" url="/admin/languages/" onChange={refresh} />
 
       <h2>Changes</h2>
-      {changes.length === 0 && <p>Nothing has been changed yet.</p>}
+      {log.data?.count === 0 && <p>Nothing has been changed yet.</p>}
       <ul className="meta">
         {changes.map((c) => (
           <li key={c.id}>
@@ -76,6 +78,7 @@ export default function AdminSettingsPage() {
           </li>
         ))}
       </ul>
+      <Pager data={log.data} onPage={log.setPage} />
     </div>
   );
 }
